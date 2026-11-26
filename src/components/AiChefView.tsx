@@ -1,31 +1,25 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowRight,
-  CalendarCheck2,
-  Check,
   Loader2,
   PenSquare,
-  Plus,
   RotateCcw,
   Search,
   Sparkles,
 } from 'lucide-react';
-import type {
-  ChatMessage,
-  PlannedMeal,
-  ProposedMealAction,
-  Recipe,
-  SuggestedRecipeDraft,
-} from '../types';
+import { ApiError, type ChatMessageDto } from '../api/client';
+import { ChatActionCard } from './ChatActionCard';
 
 interface AiChefViewProps {
-  recipes: Recipe[];
-  currentPlan: PlannedMeal[];
-  messages: ChatMessage[];
-  onAppendMessage: (msg: ChatMessage) => void;
-  onClearMessages: () => void;
-  onApplyProposedPlan: (messageId: string, meals: ProposedMealAction[]) => void;
-  onSaveSuggestedRecipe: (messageId: string, draft: SuggestedRecipeDraft) => void;
+  recipeCount: number;
+  plannedCount: number;
+  messages: ChatMessageDto[];
+  /** Invia il messaggio al server; rifiuta con un errore da mostrare. */
+  onSend: (content: string) => Promise<void>;
+  onNewChat: () => void;
+  onApplyAction: (messageId: string, actionId: string) => Promise<void>;
+  onDismissAction: (messageId: string, actionId: string) => Promise<void>;
   onOpenRecipeById: (recipeId: string) => void;
   onGoToPlanner: () => void;
   onGoToRecipesSearch: () => void;
@@ -34,33 +28,35 @@ interface AiChefViewProps {
 
 const QUICK_CHIPS = [
   {
-    label: 'Cena pronta in 20 min',
-    prompt: 'Proponimi una cena veloce pronta in massimo 20 minuti usando le mie ricette.',
+    label: 'Pranzo e cena leggeri',
+    prompt: 'Organizzami pranzo e cena leggeri da lunedì a venerdì',
   },
   {
-    label: 'Piano meal prep lun–ven',
-    prompt:
-      'Organizzami pranzi e cene da lunedì a venerdì usando solo le mie ricette, ottimizzando il meal prep.',
+    label: 'Cosa mangio oggi?',
+    prompt: 'Cosa mangio oggi?',
   },
   {
-    label: 'Ricetta con ciò che ho',
-    prompt:
-      'Come posso combinare al meglio le ricette che ho già salvato per ridurre gli sprechi questa settimana?',
+    label: 'Ricette veloci',
+    prompt: 'Ricette veloci sotto 30 minuti',
   },
   {
-    label: 'Dolce senza forno',
-    prompt: 'Ho voglia di un dolce senza forno dal mio ricettario o una nuova idea da salvare.',
+    label: 'Lista della spesa',
+    prompt: 'Cosa devo comprare questa settimana?',
+  },
+  {
+    label: 'Meal prep',
+    prompt: 'Come organizzo il meal prep di questa settimana?',
   },
 ];
 
 export function AiChefView({
-  recipes,
-  currentPlan,
+  recipeCount,
+  plannedCount,
   messages,
-  onAppendMessage,
-  onClearMessages,
-  onApplyProposedPlan,
-  onSaveSuggestedRecipe,
+  onSend,
+  onNewChat,
+  onApplyAction,
+  onDismissAction,
   onOpenRecipeById,
   onGoToPlanner,
   onGoToRecipesSearch,
@@ -84,50 +80,14 @@ export function AiChefView({
     if (!cleanText || isLoading) return;
 
     setError(null);
-    const userMsg: ChatMessage = {
-      id: `msg-${Date.now()}-u`,
-      role: 'user',
-      content: cleanText,
-      timestamp: new Date().toISOString(),
-    };
-
-    const nextHistory = [...messages, userMsg];
-    onAppendMessage(userMsg);
     setInput('');
     setIsLoading(true);
 
     try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          messages: nextHistory.map((m) => ({ role: m.role, content: m.content })),
-          recipes,
-          currentPlan,
-        }),
-      });
-
-      const data = await response.json();
-      if (!response.ok) {
-        throw new Error(data.error || 'Errore nella risposta dell’assistente AI.');
-      }
-
-      const aiMsg: ChatMessage = {
-        id: `msg-${Date.now()}-a`,
-        role: 'assistant',
-        content: data.reply,
-        timestamp: new Date().toISOString(),
-        proposedMeals: data.proposedMeals,
-        batchPrepTips: data.batchPrepTips,
-        suggestedRecipe: data.suggestedRecipe,
-      };
-      onAppendMessage(aiMsg);
+      await onSend(cleanText);
     } catch (err: unknown) {
-      setError(
-        err instanceof Error
-          ? err.message
-          : 'Impossibile raggiungere il servizio AI.',
-      );
+      setInput(cleanText); // il testo non va perso se l'invio fallisce
+      setError(err instanceof ApiError ? err.message : 'Impossibile raggiungere il server.');
     } finally {
       setIsLoading(false);
     }
@@ -202,6 +162,11 @@ export function AiChefView({
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </button>
               </form>
+              {error && (
+                <div role="alert" className="rounded-2xl bg-rose-50 border border-rose-200 p-3.5 text-xs text-rose-700">
+                  {error}
+                </div>
+              )}
             </div>
           </div>
         ) : (
@@ -218,7 +183,7 @@ export function AiChefView({
                     Il tuo sous-chef digitale
                   </p>
                   <p className="text-xs text-neutral-600 truncate tabular-nums">
-                    {recipes.length} ricette nel catalogo · {currentPlan.length} pasti pianificati
+                    {recipeCount} ricette nel catalogo · {plannedCount} pasti pianificati
                   </p>
                 </div>
               </div>
@@ -234,7 +199,7 @@ export function AiChefView({
                 </button>
                 <button
                   type="button"
-                  onClick={onClearMessages}
+                  onClick={onNewChat}
                   aria-label="Nuova conversazione"
                   title="Nuova conversazione"
                   className="w-9 h-9 rounded-full bg-white border border-neutral-200/80 text-neutral-600 hover:text-neutral-900 flex items-center justify-center transition-colors"
@@ -260,109 +225,48 @@ export function AiChefView({
                   >
                     <p className="whitespace-pre-line leading-relaxed">{msg.content}</p>
 
-                    {msg.proposedMeals && msg.proposedMeals.length > 0 && (
-                      <div className="rounded-2xl bg-[#F4F4F2] border border-neutral-200/70 p-3.5 space-y-3">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="text-xs font-bold text-neutral-900 flex items-center gap-1.5">
-                            <CalendarCheck2
-                              className="w-4 h-4 text-neutral-800"
-                              aria-hidden="true"
-                            />
-                            Proposta piano ({msg.proposedMeals.length} pasti)
-                          </span>
-                          {msg.applied ? (
-                            <button
-                              type="button"
-                              onClick={onGoToPlanner}
-                              className="h-8 px-3.5 rounded-full bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5"
-                            >
-                              <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                              <span>Applicato · Apri Planner</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => onApplyProposedPlan(msg.id, msg.proposedMeals!)}
-                              className="h-8 px-4 rounded-full bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                            >
-                              <span>Applica al Planner</span>
-                            </button>
-                          )}
-                        </div>
-
-                        <div className="divide-y divide-neutral-200/60 bg-white rounded-xl border border-neutral-200/60">
-                          {msg.proposedMeals.map((m, i) => (
-                            <div
-                              key={`${m.day}-${m.slot}-${i}`}
-                              className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-neutral-900 truncate">
-                                  {m.day} · {m.slot} — {m.recipeTitle}
-                                </p>
-                                <p className="text-[11px] text-neutral-500 truncate">
-                                  <span className="font-mono tabular-nums">{m.servings} porz.</span>
-                                  {m.note ? ` · ${m.note}` : ''}
-                                </p>
-                              </div>
-                              <button
-                                type="button"
-                                onClick={() => onOpenRecipeById(m.recipeId)}
-                                className="text-[11px] font-semibold text-neutral-900 hover:underline shrink-0"
-                              >
-                                Apri ricetta
-                              </button>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
+                    {msg.degraded && (
+                      <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200/80 rounded-xl px-3 py-2 flex items-start gap-1.5">
+                        <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+                        <span>Assistente AI non disponibile: risposta basata sui dati del tuo ricettario.</span>
+                      </p>
                     )}
 
-                    {msg.batchPrepTips && msg.batchPrepTips.length > 0 && (
+                    {msg.actions.map((action) => (
+                      <ChatActionCard
+                        key={action.id}
+                        action={action}
+                        onApply={() => onApplyAction(msg.id, action.id)}
+                        onDismiss={() => onDismissAction(msg.id, action.id)}
+                        onOpenRecipe={onOpenRecipeById}
+                        onGoToPlanner={onGoToPlanner}
+                      />
+                    ))}
+
+                    {msg.meta.batchPrepTips.length > 0 && (
                       <div className="rounded-2xl bg-[#F4FBF7] border border-emerald-200/70 p-3.5 space-y-1.5">
                         <p className="text-xs font-bold text-emerald-900">
                           Consigli Meal Prep
                         </p>
                         <ul className="space-y-1 text-xs text-emerald-900/90">
-                          {msg.batchPrepTips.map((tip, i) => (
+                          {msg.meta.batchPrepTips.map((tip, i) => (
                             <li key={i}>• {tip}</li>
                           ))}
                         </ul>
                       </div>
                     )}
 
-                    {msg.suggestedRecipe && (
-                      <div className="rounded-2xl bg-[#F4F4F2] border border-neutral-200/80 p-3.5 flex flex-wrap items-center justify-between gap-3">
-                        <div className="min-w-0">
-                          <p className="text-[11px] font-semibold text-neutral-500">
-                            Nuova ricetta suggerita
-                          </p>
-                          <p className="text-xs font-bold text-neutral-900 truncate">
-                            {msg.suggestedRecipe.title}
-                          </p>
-                          <p className="text-[11px] text-neutral-500 tabular-nums">
-                            {msg.suggestedRecipe.prepTimeMinutes} min ·{' '}
-                            {msg.suggestedRecipe.category} · {msg.suggestedRecipe.servings} porz.
-                          </p>
-                        </div>
-                        {msg.savedSuggestion ? (
-                          <span className="h-8 px-3.5 rounded-full bg-emerald-700 text-white text-xs font-semibold inline-flex items-center gap-1.5">
-                            <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                            Salvata nel Ricettario
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSaveSuggestedRecipe(msg.id, msg.suggestedRecipe!)
-                            }
-                            className="h-8 px-4 rounded-full bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold inline-flex items-center gap-1.5 transition-colors"
-                          >
-                            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-                            <span>Salva nel Ricettario</span>
-                          </button>
-                        )}
-                      </div>
+                    {msg.meta.warnings.length > 0 && (
+                      <details className="text-[11px] text-neutral-500">
+                        <summary className="cursor-pointer select-none">
+                          {msg.meta.warnings.length} propost{msg.meta.warnings.length === 1 ? 'a scartata' : 'e scartate'} perché non valid{msg.meta.warnings.length === 1 ? 'a' : 'e'}
+                        </summary>
+                        <ul className="mt-1.5 space-y-0.5">
+                          {msg.meta.warnings.map((w, i) => (
+                            <li key={i}>• {w}</li>
+                          ))}
+                        </ul>
+                      </details>
                     )}
                   </div>
                 </div>

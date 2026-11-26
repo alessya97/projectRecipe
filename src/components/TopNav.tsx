@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarDays, Plus, Search, ShoppingBag, Sparkles, Utensils } from 'lucide-react';
+import { CalendarDays, LogOut, Plus, Search, ShoppingBag, Sparkles, Utensils } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ActiveTab } from '../types';
 
@@ -10,6 +10,7 @@ interface TopNavProps {
   onSearchChange: (q: string) => void;
   onOpenNewRecipe: () => void;
   hideMobileTopBar?: boolean;
+  onLogout: () => void;
 }
 
 const DESKTOP_TABS: { id: ActiveTab; label: string }[] = [
@@ -51,6 +52,7 @@ export function TopNav({
   onSearchChange,
   onOpenNewRecipe,
   hideMobileTopBar = false,
+  onLogout,
 }: TopNavProps) {
   const effectiveMobileTab: ActiveTab = activeTab === 'grocery' ? 'planner' : activeTab;
   const pageInfo = PAGE_TITLES[activeTab];
@@ -109,6 +111,7 @@ export function TopNav({
               })}
             </nav>
 
+            <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
               onClick={() => onChangeTab('grocery')}
@@ -121,6 +124,15 @@ export function TopNav({
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
             </button>
+            <button
+              type="button"
+              onClick={onLogout}
+              aria-label="Esci"
+              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center bg-[#F5F6F9] text-neutral-700 hover:bg-[#ECEEF3] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
+            >
+              <LogOut className="w-4 h-4" aria-hidden="true" />
+            </button>
+            </div>
           </div>
         </header>
       )}

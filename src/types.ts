@@ -4,14 +4,19 @@ export type RecipeCategory =
   | 'Dolci'
   | 'Lievitati'
   | 'Colazione'
-  | 'Contorni';
+  | 'Contorni'
+  | 'Snack'
+  | 'Altro';
 
 export type IngredientAisle =
   | 'Ortofrutta'
   | 'Dispensa'
   | 'Latticini & Uova'
   | 'Pesce & Carne'
+  | 'Surgelati'
   | 'Altro';
+
+export type CaloriesSource = 'calculated' | 'estimated' | 'manual' | 'unknown';
 
 export interface Ingredient {
   id: string;
@@ -19,6 +24,20 @@ export interface Ingredient {
   quantity: number;
   unit: string;
   aisle: IngredientAisle;
+  /** kcal per la quantità indicata (porzioni base), calcolate dal server. */
+  calories?: number | null;
+  caloriesSource?: CaloriesSource;
+}
+
+/** Riepilogo kcal calcolato dal backend. */
+export interface RecipeCalories {
+  perServing: number | null;
+  total: number | null;
+  source: CaloriesSource;
+  /** 1 = tutti gli ingredienti hanno kcal note; < 1 ⇒ valore per difetto. */
+  coverage: number;
+  isManualOverride: boolean;
+  missingIngredients: string[];
 }
 
 export interface Recipe {
@@ -32,6 +51,9 @@ export interface Recipe {
   mealPrepNotes: string;
   ingredients: Ingredient[];
   steps: string[];
+  calories?: RecipeCalories;
+  /** Override manuale delle kcal per porzione (null = calcolo automatico). */
+  manualCaloriesPerServing?: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -54,47 +76,8 @@ export interface PlannedMeal {
   recipeId: string;
   servings: number;
   note?: string;
-}
-
-export interface ProposedMealAction {
-  day: DayOfWeek;
-  slot: MealSlot;
-  recipeId: string;
-  recipeTitle: string;
-  servings: number;
-  note?: string;
-}
-
-export interface SuggestedRecipeDraft {
-  title: string;
-  category: RecipeCategory;
-  prepTimeMinutes: number;
-  servings: number;
-  tags: string[];
-  mealPrepNotes: string;
-  ingredients: Omit<Ingredient, 'id'>[];
-  steps: string[];
-}
-
-export interface ChatMessage {
-  id: string;
-  role: 'user' | 'assistant';
-  content: string;
-  timestamp: string;
-  proposedMeals?: ProposedMealAction[];
-  batchPrepTips?: string[];
-  suggestedRecipe?: SuggestedRecipeDraft;
-  applied?: boolean;
-  savedSuggestion?: boolean;
+  caloriesPerServing?: number | null;
+  caloriesSource?: CaloriesSource;
 }
 
 export type ActiveTab = 'recipes' | 'ai' | 'planner' | 'grocery';
-
-export interface BatchPrepGuide {
-  summary: string;
-  timeline: {
-    phase: string;
-    tasks: string[];
-  }[];
-  storageTips: string[];
-}

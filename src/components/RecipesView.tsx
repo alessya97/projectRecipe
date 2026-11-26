@@ -609,6 +609,8 @@ export function RecipesView({
                         </p>
                         <p className="text-[11px] text-neutral-500 mt-0.5 truncate tabular-nums">
                           {recipe.prepTimeMinutes} min · {recipe.category} · {recipe.servings} porz.
+                          {recipe.calories?.perServing != null &&
+                            ` · ${Math.round(recipe.calories.perServing)} kcal`}
                         </p>
                       </div>
                       <ChevronRight

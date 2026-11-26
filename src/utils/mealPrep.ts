@@ -1,11 +1,4 @@
-import type {
-  DayOfWeek,
-  IngredientAisle,
-  MealSlot,
-  PlannedMeal,
-  Recipe,
-  RecipeCategory,
-} from '../types';
+import type { DayOfWeek, IngredientAisle, MealSlot, RecipeCategory } from '../types';
 
 export const DAYS_OF_WEEK: DayOfWeek[] = [
   'Lunedì',
@@ -57,6 +50,7 @@ export const INGREDIENT_AISLES: IngredientAisle[] = [
   'Latticini & Uova',
   'Pesce & Carne',
   'Dispensa',
+  'Surgelati',
   'Altro',
 ];
 
@@ -78,72 +72,6 @@ export function formatScaledQuantity(baseQty: number, baseServings: number, targ
   }
   const rounded = Math.round(scaled * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
-}
-
-export interface AggregatedGroceryItem {
-  key: string;
-  name: string;
-  quantity: number;
-  unit: string;
-  aisle: IngredientAisle;
-  recipes: string[];
-}
-
-export function aggregateGroceryList(
-  plan: PlannedMeal[],
-  recipes: Recipe[],
-): Record<IngredientAisle, AggregatedGroceryItem[]> {
-  const map = new Map<string, AggregatedGroceryItem>();
-
-  for (const meal of plan) {
-    const recipe = recipes.find((r) => r.id === meal.recipeId);
-    if (!recipe) continue;
-
-    const factor = meal.servings / (recipe.servings > 0 ? recipe.servings : 1);
-
-    for (const ing of recipe.ingredients) {
-      const normalizedName = ing.name.trim().toLowerCase();
-      const normalizedUnit = ing.unit.trim().toLowerCase();
-      const key = `${normalizedName}__${normalizedUnit}`;
-      const existing = map.get(key);
-      const addedQty = ing.quantity * factor;
-
-      if (existing) {
-        existing.quantity += addedQty;
-        if (!existing.recipes.includes(recipe.title)) {
-          existing.recipes.push(recipe.title);
-        }
-      } else {
-        map.set(key, {
-          key,
-          name: ing.name.trim(),
-          quantity: addedQty,
-          unit: ing.unit.trim(),
-          aisle: ing.aisle || 'Altro',
-          recipes: [recipe.title],
-        });
-      }
-    }
-  }
-
-  const grouped: Record<IngredientAisle, AggregatedGroceryItem[]> = {
-    Ortofrutta: [],
-    'Latticini & Uova': [],
-    'Pesce & Carne': [],
-    Dispensa: [],
-    Altro: [],
-  };
-
-  for (const item of map.values()) {
-    const aisle = grouped[item.aisle] ? item.aisle : 'Altro';
-    grouped[aisle].push(item);
-  }
-
-  for (const aisle of INGREDIENT_AISLES) {
-    grouped[aisle].sort((a, b) => a.name.localeCompare(b.name, 'it'));
-  }
-
-  return grouped;
 }
 
 export function formatAmount(qty: number): string {

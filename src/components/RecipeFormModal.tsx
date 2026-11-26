@@ -14,7 +14,8 @@ interface RecipeFormModalProps {
   isOpen: boolean;
   editingRecipe: Recipe | null;
   onClose: () => void;
-  onSave: (recipeData: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => void;
+  /** Rifiuta con un errore se il server non accetta i dati: il form resta aperto e lo mostra. */
+  onSave: (recipeData: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<void>;
 }
 
 const emptyIngredient = (): Ingredient => ({
@@ -41,6 +42,9 @@ export function RecipeFormModal({
   const [ingredients, setIngredients] = useState<Ingredient[]>([emptyIngredient()]);
   const [steps, setSteps] = useState<string[]>(['']);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  /** Stringa vuota = kcal calcolate automaticamente dal server. */
+  const [manualKcal, setManualKcal] = useState('');
 
   useEffect(() => {
     if (!isOpen) return;
@@ -57,6 +61,9 @@ export function RecipeFormModal({
         editingRecipe.ingredients.length > 0 ? editingRecipe.ingredients : [emptyIngredient()],
       );
       setSteps(editingRecipe.steps.length > 0 ? editingRecipe.steps : ['']);
+      setManualKcal(
+        editingRecipe.manualCaloriesPerServing != null ? String(Math.round(editingRecipe.manualCaloriesPerServing)) : '',
+      );
     } else {
       setTitle('');
       setCategory('Primi');
@@ -67,6 +74,7 @@ export function RecipeFormModal({
       setTags(['Meal Prep']);
       setIngredients([emptyIngredient()]);
       setSteps(['']);
+      setManualKcal('');
     }
   }, [isOpen, editingRecipe]);
 
@@ -76,7 +84,7 @@ export function RecipeFormModal({
     );
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanTitle = title.trim();
     if (!cleanTitle) {
@@ -99,7 +107,16 @@ export function RecipeFormModal({
       return;
     }
 
-    onSave(
+    const kcal = manualKcal.trim() === '' ? null : Number(manualKcal);
+    if (kcal !== null && (!Number.isFinite(kcal) || kcal < 0)) {
+      setError('Le kcal per porzione devono essere un numero positivo.');
+      return;
+    }
+
+    setSaving(true);
+    setError(null);
+    try {
+      await onSave(
       {
         title: cleanTitle,
         category,
@@ -110,10 +127,16 @@ export function RecipeFormModal({
         mealPrepNotes: mealPrepNotes.trim(),
         ingredients: validIngredients,
         steps: validSteps,
+        manualCaloriesPerServing: kcal,
       },
       editingRecipe?.id,
-    );
-    onClose();
+      );
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Salvataggio non riuscito. Riprova.');
+    } finally {
+      setSaving(false);
+    }
   };
 
   return (
@@ -221,6 +244,24 @@ export function RecipeFormModal({
                       onChange={(e) => setServings(Number(e.target.value))}
                       className="w-full h-10 px-3 rounded-xl border border-neutral-200 text-sm font-mono tabular-nums text-neutral-900 focus:outline-none focus:border-neutral-900"
                     />
+                  </div>
+                  <div className="col-span-full">
+                    <label htmlFor="manual-kcal" className="block text-xs font-semibold text-neutral-700 mb-1.5">
+                      Kcal per porzione <span className="font-normal text-neutral-400">(facoltativo)</span>
+                    </label>
+                    <input
+                      id="manual-kcal"
+                      type="number"
+                      min={0}
+                      inputMode="numeric"
+                      placeholder="Calcolate dagli ingredienti"
+                      value={manualKcal}
+                      onChange={(e) => setManualKcal(e.target.value)}
+                      className="w-full h-10 px-3 rounded-xl border border-neutral-200 text-sm font-mono tabular-nums text-neutral-900 placeholder:font-sans placeholder:text-neutral-400 focus:outline-none focus:border-neutral-900"
+                    />
+                    <p className="mt-1 text-[11px] text-neutral-500">
+                      Lascia vuoto per il calcolo automatico. Un valore qui sostituisce il calcolo.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -455,9 +496,10 @@ export function RecipeFormModal({
                 </button>
                 <button
                   type="submit"
-                  className="h-10 px-5 rounded-xl bg-neutral-900 hover:bg-neutral-800 text-xs font-semibold text-white transition-colors"
+                  disabled={saving}
+                  className="h-10 px-5 rounded-xl bg-neutral-900 hover:bg-neutral-800 disabled:opacity-50 text-xs font-semibold text-white transition-colors"
                 >
-                  {editingRecipe ? 'Salva modifiche' : 'Salva ricetta'}
+                  {saving ? 'Salvataggio…' : editingRecipe ? 'Salva modifiche' : 'Salva ricetta'}
                 </button>
               </div>
             </form>

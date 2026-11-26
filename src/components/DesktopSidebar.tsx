@@ -2,11 +2,13 @@ import React from 'react';
 import {
   CalendarDays,
   ChefHat,
+  LogOut,
   Plus,
   ShoppingBag,
   Sparkles,
   UtensilsCrossed,
 } from 'lucide-react';
+import type { UserDto } from '../api/client';
 import type { ActiveTab, Recipe, RecipeCategory } from '../types';
 import { RECIPE_CATEGORIES } from '../utils/mealPrep';
 import { CategoryIcon } from './CategoryIcon';
@@ -19,6 +21,8 @@ interface DesktopSidebarProps {
   recipes: Recipe[];
   plannedCount: number;
   onOpenNewRecipe: () => void;
+  user: UserDto;
+  onLogout: () => void;
 }
 
 export function DesktopSidebar({
@@ -29,6 +33,8 @@ export function DesktopSidebar({
   recipes,
   plannedCount,
   onOpenNewRecipe,
+  user,
+  onLogout,
 }: DesktopSidebarProps) {
   const targetSlots = 21;
   const progressRatio = Math.min(1, plannedCount / targetSlots);
@@ -232,6 +238,26 @@ export function DesktopSidebar({
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
           <span>Aggiungi ricetta</span>
         </button>
+
+        {/* Account */}
+        <div className="flex items-center gap-2.5 pt-1">
+          <div className="w-8 h-8 rounded-full bg-neutral-900 text-white text-xs font-semibold flex items-center justify-center shrink-0 uppercase">
+            {(user.displayName ?? user.email).charAt(0)}
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-semibold text-neutral-900 truncate">{user.displayName ?? 'Il mio account'}</p>
+            <p className="text-[11px] text-neutral-500 truncate">{user.email}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onLogout}
+            aria-label="Esci"
+            title="Esci"
+            className="w-8 h-8 rounded-lg flex items-center justify-center text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors shrink-0"
+          >
+            <LogOut className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
       </div>
     </aside>
   );
