@@ -1,0 +1,8 @@
+{
+  "name": "Remix Mensa — Ricettario \u0026 Meal Prep Planner",
+  "description": "Ricettario personale con assistente AI integrato per pianificare il meal prep settimanale e la lista della spesa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
