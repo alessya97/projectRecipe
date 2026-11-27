@@ -1,0 +1,217 @@
+// Mensa — schema dati del backend (PostgreSQL + Prisma 7)
+//
+// Principio di isolamento: ogni entità di dominio porta `userId`. Le relazioni
+// tra entità dello stesso utente (slot → ricetta, slot → piano, messaggio →
+// sessione) usano chiavi esterne COMPOSITE (id, userId): il database stesso
+// rifiuta uno slot che punta alla ricetta di un altro utente, anche se un bug
+// applicativo dimenticasse il controllo.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../server/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Origine del valore calorico. Esposto così com'è nelle API.
+enum CaloriesSource {
+  calculated // calcolato dalla tabella nutrizionale interna (dato affidabile)
+  estimated  // stima AI o copertura parziale degli ingredienti
+  manual     // inserito dall'utente, mai sovrascritto dai ricalcoli
+  unknown    // nessun dato disponibile
+}
+
+enum MealType {
+  Colazione
+  Pranzo
+  Cena
+  Snack
+  Prep
+}
+
+enum ChatRole {
+  user
+  assistant
+}
+
+/// Nessun login: ogni browser riceve un utente "ospite" anonimo, legato a un
+/// cookie di sessione httpOnly. L'email resta opzionale (es. utente demo del seed).
+model User {
+  id                 String   @id @default(uuid()) @db.Uuid
+  email              String?  @unique // salvata sempre lowercase
+  displayName        String?
+  dailyCalorieTarget Int?
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  recipes      Recipe[]
+  mealPlans    MealPlan[]
+  slots        MealPlanSlot[]
+  chatSessions ChatSession[]
+  chatMessages ChatMessage[]
+  images       RecipeImage[]
+}
+
+model Recipe {
+  id               String   @id @default(uuid()) @db.Uuid
+  userId           String   @db.Uuid
+  title            String   @db.VarChar(160)
+  description      String?
+  category         String   @db.VarChar(40)
+  baseServings     Int
+  prepTimeMinutes  Int      @default(0)
+  cookTimeMinutes  Int      @default(0)
+  tags             String[]
+  mealPrepNotes    String   @default("")
+  imageUrl         String?
+
+  // Kcal: valori derivati, ricalcolati dal servizio a ogni modifica di
+  // ingredienti o porzioni. `manualCaloriesPerServing` vince sempre.
+  caloriesPerServing       Float?
+  totalCalories            Float?
+  caloriesSource           CaloriesSource @default(unknown)
+  caloriesCoverage         Float          @default(0) // quota (0..1) di ingredienti con kcal note
+  manualCaloriesPerServing Float?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user        User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ingredients RecipeIngredient[]
+  steps       RecipeStep[]
+  slots       MealPlanSlot[]
+
+  @@unique([id, userId]) // target delle FK composite
+  @@index([userId, updatedAt(sort: Desc)])
+  @@index([userId, category])
+}
+
+model RecipeIngredient {
+  id             String         @id @default(uuid()) @db.Uuid
+  recipeId       String         @db.Uuid
+  position       Int
+  name           String         @db.VarChar(120)
+  quantity       Float? // null solo con unit = "q.b." (CHECK in migrazione)
+  unit           String         @db.VarChar(24)
+  aisle          String         @db.VarChar(40)
+  calories       Float? // kcal per la quantità indicata (porzioni base)
+  caloriesSource CaloriesSource @default(unknown)
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@unique([recipeId, position])
+}
+
+model RecipeStep {
+  id          String @id @default(uuid()) @db.Uuid
+  recipeId    String @db.Uuid
+  stepNumber  Int
+  instruction String
+
+  recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+
+  @@unique([recipeId, stepNumber])
+}
+
+/// Foto caricata dall'utente per una ricetta (già ridimensionata dal browser).
+/// Servita da GET /api/images/:id; Recipe.imageUrl la referenzia come "/api/images/<id>".
+model RecipeImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  mimeType  String   @db.VarChar(40)
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+}
+
+/// Un piano per utente per settimana (weekStart = lunedì).
+model MealPlan {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  weekStart DateTime @db.Date
+  notes     String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user          User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  slots         MealPlanSlot[]
+  shoppingState ShoppingItemCheck[]
+
+  @@unique([userId, weekStart])
+  @@unique([id, userId])
+}
+
+/// Uno slot = (giorno, pasto) dentro un piano. Al massimo una ricetta per slot.
+model MealPlanSlot {
+  id          String   @id @default(uuid()) @db.Uuid
+  userId      String   @db.Uuid
+  mealPlanId  String   @db.Uuid
+  dayIndex    Int // 0 = Lunedì … 6 = Domenica (CHECK in migrazione)
+  mealType    MealType
+  recipeId    String   @db.Uuid
+  servings    Int
+  notes       String?
+  isCompleted Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  user     User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  mealPlan MealPlan @relation(fields: [mealPlanId, userId], references: [id, userId], onDelete: Cascade)
+  recipe   Recipe   @relation(fields: [recipeId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@unique([mealPlanId, dayIndex, mealType])
+  @@index([recipeId])
+  @@index([userId])
+}
+
+/// Stato "spuntato" della lista della spesa, sincronizzato tra dispositivi.
+model ShoppingItemCheck {
+  mealPlanId String   @db.Uuid
+  itemKey    String   @db.VarChar(200)
+  checkedAt  DateTime @default(now())
+
+  mealPlan MealPlan @relation(fields: [mealPlanId], references: [id], onDelete: Cascade)
+
+  @@id([mealPlanId, itemKey])
+}
+
+model ChatSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  title     String   @db.VarChar(120)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  user     User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  messages ChatMessage[]
+
+  @@unique([id, userId])
+  @@index([userId, updatedAt(sort: Desc)])
+}
+
+model ChatMessage {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  sessionId String   @db.Uuid
+  role      ChatRole
+  content   String
+  /// Azioni strutturate già validate (vedi server/modules/chat/chat.actions.ts),
+  /// ognuna con il proprio `status`: pending | applied | dismissed.
+  actions   Json     @default("[]")
+  /// { batchPrepTips, warnings, usesExternalIdeas, fallbackReason }
+  meta      Json     @default("{}")
+  /// true se la risposta arriva dal fallback (AI non disponibile).
+  degraded  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  user    User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session ChatSession @relation(fields: [sessionId, userId], references: [id, userId], onDelete: Cascade)
+
+  @@index([sessionId, createdAt])
+}

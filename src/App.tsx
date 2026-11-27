@@ -1,6 +1,15 @@
-import React, { useEffect, useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { toGrocery, toPlan, toRecipe, toRecipeInput } from './api/adapters';
+import {
+  api,
+  ApiError,
+  setUnauthorizedHandler,
+  type ChatMessageDto,
+  type ShoppingListDto,
+  type WeekDto,
+} from './api/client';
 import { AiChefView } from './components/AiChefView';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { MealPlannerView } from './components/MealPlannerView';
@@ -8,268 +17,329 @@ import { RecipeDetailModal } from './components/RecipeDetailModal';
 import { RecipeFormModal } from './components/RecipeFormModal';
 import { RecipesView } from './components/RecipesView';
 import { TopNav } from './components/TopNav';
-import {
-  CURATED_RECIPE_IMAGES,
-  INITIAL_RECIPES,
-  INITIAL_WEEKLY_PLAN,
-} from './data/initialRecipes';
-import type {
-  ActiveTab,
-  ChatMessage,
-  DayOfWeek,
-  MealSlot,
-  PlannedMeal,
-  ProposedMealAction,
-  Recipe,
-  RecipeCategory,
-  SuggestedRecipeDraft,
-} from './types';
+import type { ActiveTab, DayOfWeek, MealSlot, Recipe, RecipeCategory } from './types';
 
-const STORAGE_KEYS = {
-  recipes: 'mensa_recipes_v1',
-  plan: 'mensa_plan_v1',
-  groceryChecked: 'mensa_checked_v1',
-  chat: 'mensa_chat_v1',
-};
+/** Nessun login: all'avvio si riprende (o si crea) il ricettario ospite di questo browser. */
+type SessionState = { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string };
+type Toast = { message: string; tone: 'success' | 'error' };
 
-function readStorage<T>(key: string, fallback: T): T {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return fallback;
-    return JSON.parse(raw) as T;
-  } catch {
-    return fallback;
-  }
-}
+const WEEK = 'current';
+
+const errorMessage = (err: unknown) =>
+  err instanceof ApiError ? err.message : 'Qualcosa è andato storto. Riprova.';
 
 export default function App() {
-  const [recipes, setRecipes] = useState<Recipe[]>(() =>
-    readStorage<Recipe[]>(STORAGE_KEYS.recipes, INITIAL_RECIPES),
-  );
-  const [plan, setPlan] = useState<PlannedMeal[]>(() =>
-    readStorage<PlannedMeal[]>(STORAGE_KEYS.plan, INITIAL_WEEKLY_PLAN),
-  );
-  const [checkedGroceryKeys, setCheckedGroceryKeys] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.groceryChecked, []),
-  );
-  const [chatMessages, setChatMessages] = useState<ChatMessage[]>(() =>
-    readStorage<ChatMessage[]>(STORAGE_KEYS.chat, []),
-  );
+  const [session, setSession] = useState<SessionState>({ status: 'loading' });
 
+  // --- Dati dal server -----------------------------------------------------
+  const [recipes, setRecipes] = useState<Recipe[]>([]);
+  const [week, setWeek] = useState<WeekDto | null>(null);
+  const [shoppingList, setShoppingList] = useState<ShoppingListDto | null>(null);
+  const [chatSessionId, setChatSessionId] = useState<string | null>(null);
+  const [chatMessages, setChatMessages] = useState<ChatMessageDto[]>([]);
+  const [dataLoading, setDataLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+
+  // --- Stato UI --------------------------------------------------------------
   const [activeTab, setActiveTab] = useState<ActiveTab>('recipes');
   const [selectedCategory, setSelectedCategory] = useState<RecipeCategory | 'Tutte'>('Tutte');
   const [mobileDrillActive, setMobileDrillActive] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(
-    () => INITIAL_RECIPES[0]?.id ?? null,
-  );
-  const [mobileModalRecipe, setMobileModalRecipe] = useState<Recipe | null>(null);
+  const [selectedRecipeId, setSelectedRecipeId] = useState<string | null>(null);
+  const [mobileModalRecipeId, setMobileModalRecipeId] = useState<string | null>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [editingRecipe, setEditingRecipe] = useState<Recipe | null>(null);
-  const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+
+  const plan = useMemo(() => toPlan(week), [week]);
+  const grocery = useMemo(() => toGrocery(shoppingList), [shoppingList]);
+  // Il modal legge sempre la versione aggiornata della ricetta (es. dopo una stima kcal).
+  const mobileModalRecipe = recipes.find((r) => r.id === mobileModalRecipeId) ?? null;
+
+  const showToast = useCallback((message: string, tone: Toast['tone'] = 'success') => {
+    setToast({ message, tone });
+    window.setTimeout(() => setToast((curr) => (curr?.message === message ? null : curr)), 3200);
+  }, []);
+  const showError = useCallback((err: unknown) => showToast(errorMessage(err), 'error'), [showToast]);
+
+  // --- Sessione --------------------------------------------------------------
+  const resetData = useCallback(() => {
+    setRecipes([]);
+    setWeek(null);
+    setShoppingList(null);
+    setChatSessionId(null);
+    setChatMessages([]);
+    setSelectedRecipeId(null);
+  }, []);
+
+  // Più 401 in parallelo (es. le richieste di loadAll) devono avviare UNA sola
+  // sessione, altrimenti il server creerebbe più ricettari ospite.
+  const sessionStarting = useRef(false);
+  const startSession = useCallback(() => {
+    if (sessionStarting.current) return;
+    sessionStarting.current = true;
+    setSession({ status: 'loading' });
+    api.session
+      .start()
+      .then(() => setSession({ status: 'ready' }))
+      .catch((err) => setSession({ status: 'error', message: errorMessage(err) }))
+      .finally(() => {
+        sessionStarting.current = false;
+      });
+  }, []);
 
   useEffect(() => {
+    // Un 401 significa cookie scaduto o cancellato: si riparte con una nuova sessione.
+    setUnauthorizedHandler(() => {
+      resetData();
+      startSession();
+    });
+    startSession();
+  }, [resetData, startSession]);
+
+  const loadAll = useCallback(async () => {
+    setDataLoading(true);
+    setLoadError(null);
     try {
-      window.localStorage.setItem(STORAGE_KEYS.recipes, JSON.stringify(recipes));
-    } catch {
-      // Ignore storage quota errors
+      const [recipeList, currentWeek, { sessions }] = await Promise.all([
+        api.recipes.list({ limit: 100 }),
+        api.planner.getWeek(WEEK),
+        api.chat.listSessions(),
+      ]);
+      const mapped = recipeList.items.map(toRecipe);
+      setRecipes(mapped);
+      setSelectedRecipeId((curr) => curr ?? mapped[0]?.id ?? null);
+      setWeek(currentWeek);
+      if (sessions[0]) {
+        const { messages } = await api.chat.getSession(sessions[0].id);
+        setChatSessionId(sessions[0].id);
+        setChatMessages(messages);
+      }
+    } catch (err) {
+      setLoadError(errorMessage(err));
+    } finally {
+      setDataLoading(false);
     }
-  }, [recipes]);
+  }, []);
 
   useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.plan, JSON.stringify(plan));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [plan]);
+    if (session.status === 'ready') void loadAll();
+  }, [session.status, loadAll]);
 
+  // La lista della spesa dipende da piano e ricette: si ricarica quando cambiano
+  // e la sezione è aperta.
   useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        STORAGE_KEYS.groceryChecked,
-        JSON.stringify(checkedGroceryKeys),
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [checkedGroceryKeys]);
+    if (session.status !== 'ready' || activeTab !== 'grocery') return;
+    let cancelled = false;
+    api.planner
+      .shoppingList(WEEK)
+      .then((list) => !cancelled && setShoppingList(list))
+      .catch((err) => !cancelled && showError(err));
+    return () => {
+      cancelled = true;
+    };
+  }, [session.status, activeTab, week, recipes, showError]);
 
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(STORAGE_KEYS.chat, JSON.stringify(chatMessages));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [chatMessages]);
+  // --- Ricette ---------------------------------------------------------------
+  const refreshWeek = async () => setWeek(await api.planner.getWeek(WEEK));
 
-  const showToast = (msg: string) => {
-    setToastMessage(msg);
-    window.setTimeout(() => {
-      setToastMessage((curr) => (curr === msg ? null : curr));
-    }, 2800);
+  const upsertLocalRecipe = (recipe: Recipe) =>
+    setRecipes((prev) =>
+      prev.some((r) => r.id === recipe.id) ? prev.map((r) => (r.id === recipe.id ? recipe : r)) : [recipe, ...prev],
+    );
+
+  /** Lancia ApiError: il form la mostra all'utente e resta aperto. */
+  const handleSaveRecipe = async (data: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
+    const input = toRecipeInput(data);
+    const saved = toRecipe(existingId ? await api.recipes.update(existingId, input) : await api.recipes.create(input));
+    upsertLocalRecipe(saved);
+    setSelectedRecipeId(saved.id);
+    showToast(existingId ? `"${saved.title}" aggiornata` : `"${saved.title}" salvata nel ricettario`);
+    // Porzioni e kcal della ricetta si riflettono sul planner.
+    if (existingId) void refreshWeek().catch(showError);
   };
 
-  const handleSaveRecipe = (
-    data: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>,
-    existingId?: string,
-  ) => {
-    const now = new Date().toISOString();
-    if (existingId) {
-      setRecipes((prev) =>
-        prev.map((r) =>
-          r.id === existingId ? { ...r, ...data, updatedAt: now } : r,
-        ),
-      );
-      setSelectedRecipeId(existingId);
-      showToast(`"${data.title}" aggiornata`);
-    } else {
-      const newRecipe: Recipe = {
-        ...data,
-        id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-        createdAt: now,
-        updatedAt: now,
-      };
-      setRecipes((prev) => [newRecipe, ...prev]);
-      setSelectedRecipeId(newRecipe.id);
-      showToast(`"${newRecipe.title}" salvata nel ricettario`);
-    }
-  };
-
-  const handleDeleteRecipe = (recipeId: string) => {
+  const handleDeleteRecipe = async (recipeId: string) => {
     const target = recipes.find((r) => r.id === recipeId);
-    setRecipes((prev) => prev.filter((r) => r.id !== recipeId));
-    setPlan((prev) => prev.filter((p) => p.recipeId !== recipeId));
-    if (selectedRecipeId === recipeId) {
-      setSelectedRecipeId(null);
-    }
-    if (target) {
-      showToast(`"${target.title}" rimossa`);
+    try {
+      await api.recipes.remove(recipeId);
+      setRecipes((prev) => prev.filter((r) => r.id !== recipeId));
+      if (selectedRecipeId === recipeId) setSelectedRecipeId(null);
+      if (mobileModalRecipeId === recipeId) setMobileModalRecipeId(null);
+      await refreshWeek(); // il server rimuove anche i pasti che la usavano
+      if (target) showToast(`"${target.title}" rimossa`);
+    } catch (err) {
+      showError(err);
     }
   };
 
-  const handleAssignToPlanner = (
+  // --- Planner ---------------------------------------------------------------
+  const handleAssignToPlanner = async (
     day: DayOfWeek,
     slot: MealSlot,
     recipeId: string,
     servings: number,
     note?: string,
   ) => {
-    setPlan((prev) => {
-      const filtered = prev.filter((m) => !(m.day === day && m.slot === slot));
-      return [
-        ...filtered,
-        {
-          id: `plan-${day}-${slot}-${Date.now()}`,
-          day,
-          slot,
-          recipeId,
-          servings,
-          note,
-        },
-      ];
-    });
-    const rec = recipes.find((r) => r.id === recipeId);
-    showToast(
-      rec
-        ? `${rec.title} assegnato a ${day} (${slot})`
-        : `Pasto aggiornato per ${day}`,
-    );
-  };
-
-  const handleUpdateMealServings = (mealId: string, servings: number) => {
-    setPlan((prev) =>
-      prev.map((m) => (m.id === mealId ? { ...m, servings } : m)),
-    );
-  };
-
-  const handleRemoveMeal = (mealId: string) => {
-    setPlan((prev) => prev.filter((m) => m.id !== mealId));
-  };
-
-  const handleToggleGroceryKey = (key: string) => {
-    setCheckedGroceryKeys((prev) =>
-      prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
-    );
-  };
-
-  const handleApplyProposedPlan = (
-    messageId: string,
-    meals: ProposedMealAction[],
-  ) => {
-    setPlan((prev) => {
-      const next = [...prev];
-      for (const item of meals) {
-        const idx = next.findIndex(
-          (m) => m.day === item.day && m.slot === item.slot,
-        );
-        const entry: PlannedMeal = {
-          id: `plan-${item.day}-${item.slot}-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-          day: item.day,
-          slot: item.slot,
-          recipeId: item.recipeId,
-          servings: item.servings || 2,
-          note: item.note,
-        };
-        if (idx >= 0) {
-          next[idx] = entry;
-        } else {
-          next.push(entry);
-        }
-      }
-      return next;
-    });
-
-    setChatMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, applied: true } : m)),
-    );
-    showToast(`Applicati ${meals.length} pasti al calendario settimanale`);
-  };
-
-  const handleSaveSuggestedRecipe = (
-    messageId: string,
-    draft: SuggestedRecipeDraft,
-  ) => {
-    const now = new Date().toISOString();
-    const newRecipe: Recipe = {
-      id: `rec-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      title: draft.title,
-      category: (['Primi', 'Secondi', 'Dolci', 'Lievitati', 'Colazione', 'Contorni'].includes(
-        draft.category,
-      )
-        ? draft.category
-        : 'Primi') as RecipeCategory,
-      prepTimeMinutes: draft.prepTimeMinutes || 25,
-      servings: draft.servings || 2,
-      imageUrl: CURATED_RECIPE_IMAGES[0].url,
-      tags: draft.tags || ['Meal Prep'],
-      mealPrepNotes: draft.mealPrepNotes || '',
-      ingredients: (draft.ingredients || []).map((ing, i) => ({
-        ...ing,
-        id: `ing-${Date.now()}-${i}`,
-      })),
-      steps: draft.steps || [],
-      createdAt: now,
-      updatedAt: now,
-    };
-
-    setRecipes((prev) => [newRecipe, ...prev]);
-    setChatMessages((prev) =>
-      prev.map((m) => (m.id === messageId ? { ...m, savedSuggestion: true } : m)),
-    );
-    showToast(`"${newRecipe.title}" aggiunta al ricettario`);
-  };
-
-  const handleOpenRecipeById = (recipeId: string) => {
-    const found = recipes.find((r) => r.id === recipeId);
-    if (found) {
-      setMobileModalRecipe(found);
+    try {
+      setWeek(await api.planner.upsertSlot(WEEK, { day, mealType: slot, recipeId, servings, notes: note ?? null }));
+      const rec = recipes.find((r) => r.id === recipeId);
+      showToast(rec ? `${rec.title} assegnato a ${day} (${slot})` : `Pasto aggiornato per ${day}`);
+    } catch (err) {
+      showError(err);
     }
+  };
+
+  const handleUpdateMealServings = async (mealId: string, servings: number) => {
+    try {
+      setWeek(await api.planner.updateSlot(mealId, { servings }));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleRemoveMeal = async (mealId: string) => {
+    try {
+      setWeek(await api.planner.removeSlot(mealId));
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  const handleClearPlan = async () => {
+    try {
+      setWeek(await api.planner.clearWeek(WEEK));
+      setShoppingList(null);
+      showToast('Piano settimanale svuotato');
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  /** Spunta ottimistica: aggiorna subito la UI, ripristina se il server fallisce. */
+  const handleToggleGroceryItem = async (key: string, checked: boolean) => {
+    const apply = (value: boolean) =>
+      setShoppingList((prev) =>
+        prev
+          ? {
+              ...prev,
+              aisles: prev.aisles.map((a) => ({
+                ...a,
+                items: a.items.map((i) => (i.key === key ? { ...i, checked: value } : i)),
+              })),
+              totals: { ...prev.totals, checked: prev.totals.checked + (value ? 1 : -1) },
+            }
+          : prev,
+      );
+    apply(checked);
+    try {
+      await api.planner.setShoppingCheck(WEEK, key, checked);
+    } catch (err) {
+      apply(!checked);
+      showError(err);
+    }
+  };
+
+  // --- Chat ------------------------------------------------------------------
+  /** Lancia l'errore: la vista chat lo mostra sotto la conversazione. */
+  const handleSendChat = async (content: string) => {
+    let sessionId = chatSessionId;
+    if (!sessionId) {
+      sessionId = (await api.chat.createSession()).id;
+      setChatSessionId(sessionId);
+    }
+    const optimistic: ChatMessageDto = {
+      id: `pending-${Date.now()}`,
+      sessionId,
+      role: 'user',
+      content,
+      actions: [],
+      meta: { batchPrepTips: [], warnings: [], usesExternalIdeas: false, fallbackReason: null },
+      degraded: false,
+      createdAt: new Date().toISOString(),
+    };
+    setChatMessages((prev) => [...prev, optimistic]);
+    try {
+      const { userMessage, assistantMessage } = await api.chat.send(sessionId, content, WEEK);
+      setChatMessages((prev) => [...prev.filter((m) => m.id !== optimistic.id), userMessage, assistantMessage]);
+    } catch (err) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
+      throw err;
+    }
+  };
+
+  const handleNewChat = () => {
+    setChatSessionId(null);
+    setChatMessages([]);
+    showToast('Nuova chat avviata');
+  };
+
+  const replaceMessage = (message: ChatMessageDto) =>
+    setChatMessages((prev) => prev.map((m) => (m.id === message.id ? message : m)));
+
+  const handleApplyAction = async (messageId: string, actionId: string) => {
+    try {
+      const result = await api.chat.applyAction(messageId, actionId);
+      replaceMessage(result.message);
+      if (result.week) setWeek(result.week);
+      if (result.recipe) {
+        const recipe = toRecipe(result.recipe);
+        upsertLocalRecipe(recipe);
+        await refreshWeek(); // kcal della ricetta modificata → planner
+        showToast(`"${recipe.title}" salvata nel ricettario`);
+      } else {
+        showToast('Proposta applicata al planner');
+      }
+    } catch (err) {
+      showError(err);
+      // In caso di conflitto (già applicata altrove) ricarica lo stato reale.
+      if (err instanceof ApiError && err.status === 409 && chatSessionId) {
+        const { messages } = await api.chat.getSession(chatSessionId);
+        setChatMessages(messages);
+      }
+    }
+  };
+
+  const handleDismissAction = async (messageId: string, actionId: string) => {
+    try {
+      replaceMessage((await api.chat.dismissAction(messageId, actionId)).message);
+    } catch (err) {
+      showError(err);
+    }
+  };
+
+  // --- Render ----------------------------------------------------------------
+  if (session.status === 'loading') {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F4F4F2]">
+        <Loader2 className="w-6 h-6 animate-spin text-neutral-500" aria-label="Loading" />
+      </div>
+    );
+  }
+
+  if (session.status === 'error') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 px-6 text-center bg-[#F4F4F2]">
+        <AlertCircle className="w-6 h-6 text-rose-500" aria-hidden="true" />
+        <p className="text-sm text-neutral-700">{session.message}</p>
+        <button
+          type="button"
+          onClick={startSession}
+          className="h-9 px-4 rounded-full bg-neutral-900 text-white text-xs font-semibold"
+        >
+          Riprova
+        </button>
+      </div>
+    );
+  }
+
+  const openNewRecipe = () => {
+    setEditingRecipe(null);
+    setFormOpen(true);
   };
 
   return (
     <div className="min-h-screen lg:h-screen flex bg-white text-neutral-900 overflow-x-hidden lg:overflow-hidden">
-      {/* Desktop Sidebar */}
       <DesktopSidebar
         activeTab={activeTab}
         onChangeTab={setActiveTab}
@@ -277,142 +347,134 @@ export default function App() {
         onSelectCategory={setSelectedCategory}
         recipes={recipes}
         plannedCount={plan.length}
-        onOpenNewRecipe={() => {
-          setEditingRecipe(null);
-          setFormOpen(true);
-        }}
+        onOpenNewRecipe={openNewRecipe}
       />
 
-      {/* Right Main Column */}
       <div className="flex-1 flex flex-col min-w-0 min-h-screen lg:min-h-0">
         <TopNav
           activeTab={activeTab}
           onChangeTab={(tab) => {
             setActiveTab(tab);
-            if (tab !== 'recipes') {
-              setMobileDrillActive(false);
-            }
+            if (tab !== 'recipes') setMobileDrillActive(false);
           }}
           searchQuery={searchQuery}
           onSearchChange={setSearchQuery}
-          onOpenNewRecipe={() => {
-            setEditingRecipe(null);
-            setFormOpen(true);
-          }}
+          onOpenNewRecipe={openNewRecipe}
           hideMobileTopBar={activeTab === 'recipes' && mobileDrillActive}
         />
 
         <main className="flex-1 flex flex-col min-h-0 relative">
-          <AnimatePresence mode="wait">
-            {activeTab === 'recipes' && (
-              <motion.div
-                key="view-recipes"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="flex-1 flex flex-col min-h-0"
+          {dataLoading && recipes.length === 0 ? (
+            <div className="flex-1 flex items-center justify-center">
+              <Loader2 className="w-6 h-6 animate-spin text-neutral-400" aria-label="Caricamento dati" />
+            </div>
+          ) : loadError ? (
+            <div className="flex-1 flex flex-col items-center justify-center gap-3 px-6 text-center">
+              <AlertCircle className="w-6 h-6 text-rose-500" aria-hidden="true" />
+              <p className="text-sm text-neutral-700">{loadError}</p>
+              <button
+                type="button"
+                onClick={() => void loadAll()}
+                className="h-9 px-4 rounded-full bg-neutral-900 text-white text-xs font-semibold"
               >
-                <RecipesView
-                  recipes={recipes}
-                  selectedCategory={selectedCategory}
-                  onSelectCategory={setSelectedCategory}
-                  mobileDrillActive={mobileDrillActive}
-                  onMobileDrillChange={setMobileDrillActive}
-                  searchQuery={searchQuery}
-                  onSearchChange={setSearchQuery}
-                  selectedRecipeId={selectedRecipeId}
-                  onSelectRecipeId={setSelectedRecipeId}
-                  onOpenMobileModal={(r) => setMobileModalRecipe(r)}
-                  onEditRecipe={(r) => {
-                    setEditingRecipe(r);
-                    setFormOpen(true);
-                  }}
-                  onDeleteRecipe={handleDeleteRecipe}
-                  onAssignToPlanner={handleAssignToPlanner}
-                  onOpenNewRecipe={() => {
-                    setEditingRecipe(null);
-                    setFormOpen(true);
-                  }}
-                  onOpenAiTab={() => setActiveTab('ai')}
-                />
-              </motion.div>
-            )}
+                Riprova
+              </button>
+            </div>
+          ) : (
+            <AnimatePresence mode="wait">
+              {activeTab === 'recipes' && (
+                <motion.div
+                  key="view-recipes"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col min-h-0"
+                >
+                  <RecipesView
+                    recipes={recipes}
+                    selectedCategory={selectedCategory}
+                    onSelectCategory={setSelectedCategory}
+                    mobileDrillActive={mobileDrillActive}
+                    onMobileDrillChange={setMobileDrillActive}
+                    searchQuery={searchQuery}
+                    onSearchChange={setSearchQuery}
+                    selectedRecipeId={selectedRecipeId}
+                    onSelectRecipeId={setSelectedRecipeId}
+                    onOpenMobileModal={(r) => setMobileModalRecipeId(r.id)}
+                    onEditRecipe={(r) => {
+                      setEditingRecipe(r);
+                      setFormOpen(true);
+                    }}
+                    onDeleteRecipe={handleDeleteRecipe}
+                    onAssignToPlanner={handleAssignToPlanner}
+                    onOpenNewRecipe={openNewRecipe}
+                    onOpenAiTab={() => setActiveTab('ai')}
+                  />
+                </motion.div>
+              )}
 
-            {(activeTab === 'planner' || activeTab === 'grocery') && (
-              <motion.div
-                key="view-planner"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="flex-1 flex flex-col min-h-0"
-              >
-                <MealPlannerView
-                  mode={activeTab === 'grocery' ? 'grocery' : 'planner'}
-                  onSwitchMode={(m) => setActiveTab(m)}
-                  recipes={recipes}
-                  plan={plan}
-                  checkedGroceryKeys={checkedGroceryKeys}
-                  onToggleGroceryKey={handleToggleGroceryKey}
-                  onAssignMeal={handleAssignToPlanner}
-                  onUpdateMealServings={handleUpdateMealServings}
-                  onRemoveMeal={handleRemoveMeal}
-                  onClearPlan={() => {
-                    setPlan([]);
-                    setCheckedGroceryKeys([]);
-                    showToast('Piano settimanale svuotato');
-                  }}
-                  onOpenRecipe={(r) => setMobileModalRecipe(r)}
-                  onOpenAiTab={() => setActiveTab('ai')}
-                  onOpenNewRecipe={() => {
-                    setEditingRecipe(null);
-                    setFormOpen(true);
-                  }}
-                />
-              </motion.div>
-            )}
+              {(activeTab === 'planner' || activeTab === 'grocery') && (
+                <motion.div
+                  key="view-planner"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col min-h-0"
+                >
+                  <MealPlannerView
+                    mode={activeTab === 'grocery' ? 'grocery' : 'planner'}
+                    onSwitchMode={(m) => setActiveTab(m)}
+                    recipes={recipes}
+                    plan={plan}
+                    calories={week?.calories ?? null}
+                    grocery={grocery}
+                    groceryLoading={activeTab === 'grocery' && shoppingList === null}
+                    onToggleGroceryItem={handleToggleGroceryItem}
+                    onAssignMeal={handleAssignToPlanner}
+                    onUpdateMealServings={handleUpdateMealServings}
+                    onRemoveMeal={handleRemoveMeal}
+                    onClearPlan={handleClearPlan}
+                    onOpenRecipe={(r) => setMobileModalRecipeId(r.id)}
+                    onOpenAiTab={() => setActiveTab('ai')}
+                    onOpenNewRecipe={openNewRecipe}
+                  />
+                </motion.div>
+              )}
 
-            {activeTab === 'ai' && (
-              <motion.div
-                key="view-ai"
-                initial={{ opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
-                className="flex-1 flex flex-col min-h-0"
-              >
-                <AiChefView
-                  recipes={recipes}
-                  currentPlan={plan}
-                  messages={chatMessages}
-                  onAppendMessage={(msg) =>
-                    setChatMessages((prev) => [...prev, msg])
-                  }
-                  onClearMessages={() => {
-                    setChatMessages([]);
-                    showToast('Nuova chat avviata');
-                  }}
-                  onApplyProposedPlan={handleApplyProposedPlan}
-                  onSaveSuggestedRecipe={handleSaveSuggestedRecipe}
-                  onOpenRecipeById={handleOpenRecipeById}
-                  onGoToPlanner={() => setActiveTab('planner')}
-                  onGoToRecipesSearch={() => setActiveTab('recipes')}
-                  onOpenNewRecipe={() => {
-                    setEditingRecipe(null);
-                    setFormOpen(true);
-                  }}
-                />
-              </motion.div>
-            )}
-          </AnimatePresence>
+              {activeTab === 'ai' && (
+                <motion.div
+                  key="view-ai"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={{ opacity: 0, y: -4 }}
+                  transition={{ duration: 0.18, ease: [0.16, 1, 0.3, 1] }}
+                  className="flex-1 flex flex-col min-h-0"
+                >
+                  <AiChefView
+                    recipeCount={recipes.length}
+                    plannedCount={plan.length}
+                    messages={chatMessages}
+                    onSend={handleSendChat}
+                    onNewChat={handleNewChat}
+                    onApplyAction={handleApplyAction}
+                    onDismissAction={handleDismissAction}
+                    onOpenRecipeById={(id) => setMobileModalRecipeId(id)}
+                    onGoToPlanner={() => setActiveTab('planner')}
+                    onGoToRecipesSearch={() => setActiveTab('recipes')}
+                    onOpenNewRecipe={openNewRecipe}
+                  />
+                </motion.div>
+              )}
+            </AnimatePresence>
+          )}
         </main>
       </div>
 
-      {/* Modals */}
       <RecipeDetailModal
         recipe={mobileModalRecipe}
-        onClose={() => setMobileModalRecipe(null)}
+        onClose={() => setMobileModalRecipeId(null)}
         onEdit={(r) => {
           setEditingRecipe(r);
           setFormOpen(true);
@@ -431,20 +493,25 @@ export default function App() {
         onSave={handleSaveRecipe}
       />
 
-      {/* Toast Feedback */}
       <AnimatePresence>
-        {toastMessage && (
+        {toast && (
           <motion.div
             initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: 12 }}
             transition={{ duration: 0.18 }}
-            role="status"
+            role={toast.tone === 'error' ? 'alert' : 'status'}
             aria-live="polite"
-            className="fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-50 bg-neutral-900 text-white px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 text-xs font-medium"
+            className={`fixed bottom-20 lg:bottom-6 right-4 sm:right-6 z-[60] max-w-sm px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-2 text-xs font-medium ${
+              toast.tone === 'error' ? 'bg-rose-600 text-white' : 'bg-neutral-900 text-white'
+            }`}
           >
-            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
-            <span>{toastMessage}</span>
+            {toast.tone === 'error' ? (
+              <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" aria-hidden="true" />
+            )}
+            <span>{toast.message}</span>
           </motion.div>
         )}
       </AnimatePresence>

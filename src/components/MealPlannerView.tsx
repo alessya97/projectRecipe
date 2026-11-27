@@ -3,6 +3,7 @@ import {
   Check,
   ChefHat,
   Clock,
+  Flame,
   Loader2,
   Minus,
   PenSquare,
@@ -13,8 +14,9 @@ import {
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { formatKcal, type GroceryView } from '../api/adapters';
+import { api, ApiError, type MealPrepDto, type WeekDto } from '../api/client';
 import type {
-  BatchPrepGuide,
   DayOfWeek,
   MealSlot,
   PlannedMeal,
@@ -22,13 +24,11 @@ import type {
 } from '../types';
 import {
   DAYS_OF_WEEK,
-  INGREDIENT_AISLES,
   MEAL_SLOTS,
   MEAL_SLOT_TIMES,
-  aggregateGroceryList,
-  formatAmount,
   getWeekDayDates,
 } from '../utils/mealPrep';
+import { formatIngredientAmount } from '../utils/units';
 import { RecipeImage } from './CategoryIcon';
 
 interface MealPlannerViewProps {
@@ -36,8 +36,12 @@ interface MealPlannerViewProps {
   onSwitchMode: (mode: 'planner' | 'grocery') => void;
   recipes: Recipe[];
   plan: PlannedMeal[];
-  checkedGroceryKeys: string[];
-  onToggleGroceryKey: (key: string) => void;
+  /** Riepilogo kcal calcolato dal server (per giorno e settimana). */
+  calories: WeekDto['calories'] | null;
+  /** Lista della spesa aggregata dal server. */
+  grocery: GroceryView;
+  groceryLoading: boolean;
+  onToggleGroceryItem: (key: string, checked: boolean) => void;
   onAssignMeal: (
     day: DayOfWeek,
     slot: MealSlot,
@@ -57,8 +61,10 @@ export function MealPlannerView({
   onSwitchMode,
   recipes,
   plan,
-  checkedGroceryKeys,
-  onToggleGroceryKey,
+  calories,
+  grocery,
+  groceryLoading,
+  onToggleGroceryItem,
   onAssignMeal,
   onUpdateMealServings,
   onRemoveMeal,
@@ -74,20 +80,13 @@ export function MealPlannerView({
     day: DayOfWeek;
     slot: MealSlot;
   } | null>(null);
-  const [batchGuide, setBatchGuide] = useState<BatchPrepGuide | null>(null);
+  const [batchGuide, setBatchGuide] = useState<MealPrepDto | null>(null);
   const [batchLoading, setBatchLoading] = useState(false);
   const [batchError, setBatchError] = useState<string | null>(null);
 
-  const groupedGrocery = useMemo(() => aggregateGroceryList(plan, recipes), [plan, recipes]);
-
-  const totalGroceryItems = useMemo(
-    () =>
-      INGREDIENT_AISLES.reduce(
-        (acc, aisle) => acc + groupedGrocery[aisle].length,
-        0,
-      ),
-    [groupedGrocery],
-  );
+  const totalGroceryItems = grocery.total;
+  const dayCalories = (day: DayOfWeek) => calories?.days.find((d) => d.day === day) ?? null;
+  const selectedDayCalories = dayCalories(selectedDay);
 
   const getMeal = (day: DayOfWeek, slot: MealSlot) =>
     plan.find((m) => m.day === day && m.slot === slot);
@@ -97,20 +96,10 @@ export function MealPlannerView({
     setBatchLoading(true);
     setBatchError(null);
     try {
-      const res = await fetch('/api/batch-prep', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ recipes, currentPlan: plan }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'Errore nella generazione della guida.');
-      }
-      setBatchGuide(data);
+      // Guida calcolata dal server a partire da ricette, porzioni e giorni del planner.
+      setBatchGuide(await api.planner.mealPrep('current'));
     } catch (err: unknown) {
-      setBatchError(
-        err instanceof Error ? err.message : 'Errore di rete durante la generazione.',
-      );
+      setBatchError(err instanceof ApiError ? err.message : 'Errore di rete durante la generazione.');
     } finally {
       setBatchLoading(false);
     }
@@ -141,7 +130,7 @@ export function MealPlannerView({
                     : 'text-neutral-600 hover:text-neutral-900'
                 }`}
               >
-                Piano ({plan.length})
+                Plan ({plan.length})
               </button>
               <button
                 type="button"
@@ -152,7 +141,7 @@ export function MealPlannerView({
                     : 'text-neutral-600 hover:text-neutral-900'
                 }`}
               >
-                Lista Spesa ({totalGroceryItems})
+                Grocery List ({totalGroceryItems})
               </button>
             </div>
 
@@ -170,8 +159,8 @@ export function MealPlannerView({
               <button
                 type="button"
                 onClick={onOpenNewRecipe}
-                aria-label="Nuova ricetta"
-                title="Nuova ricetta"
+                aria-label="New Recipe"
+                title="New Recipe"
                 className="w-10 h-10 rounded-full bg-white border border-neutral-200/70 shadow-xs hover:bg-neutral-50 flex items-center justify-center text-neutral-800 transition-colors shrink-0"
               >
                 <PenSquare className="w-4 h-4" aria-hidden="true" />
@@ -266,6 +255,14 @@ export function MealPlannerView({
             {plannerLayout === 'day' ? (
               /* ==================== DAY SCHEDULE ROWS — Mobile-readable & faithful to screenshot ==================== */
               <div className="space-y-3.5">
+                {selectedDayCalories && selectedDayCalories.mealsPlanned > 0 && (
+                  <DayCaloriesSummary
+                    day={selectedDay}
+                    summary={selectedDayCalories}
+                    dailyTarget={calories?.dailyTarget ?? null}
+                    weekAverage={calories?.week.averagePerPlannedDay ?? null}
+                  />
+                )}
                 {MEAL_SLOTS.map((slot) => {
                   const meal = getMeal(selectedDay, slot);
                   const recipe = meal
@@ -344,6 +341,15 @@ export function MealPlannerView({
 
                             <p className="mt-1 text-xs text-neutral-500 tabular-nums">
                               {recipe.prepTimeMinutes} min · {recipe.category}
+                              {meal.caloriesPerServing != null && (
+                                <>
+                                  {' · '}
+                                  <span className="text-neutral-700 font-medium">
+                                    {formatKcal(meal.caloriesPerServing)}/porz.
+                                  </span>
+                                  {meal.caloriesSource === 'estimated' && ' (stima)'}
+                                </>
+                              )}
                             </p>
                           </div>
                         </div>
@@ -423,7 +429,9 @@ export function MealPlannerView({
                     <div className="flex items-center justify-between pb-2 border-b border-neutral-100">
                       <span className="text-xs font-bold text-neutral-900">{day}</span>
                       <span className="text-[11px] font-mono tabular-nums text-neutral-400">
-                        {plan.filter((m) => m.day === day).length}/3
+                        {dayCalories(day)?.caloriesPerPerson != null
+                          ? `${Math.round(dayCalories(day)!.caloriesPerPerson!)} kcal`
+                          : `${plan.filter((m) => m.day === day).length}/3`}
                       </span>
                     </div>
 
@@ -496,15 +504,19 @@ export function MealPlannerView({
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4 text-neutral-900" aria-hidden="true" />
                   <h3 className="text-sm font-bold text-neutral-900">
-                    Lista della Spesa Aggregata
+                    Grocery List
                   </h3>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-neutral-500">
-                  {checkedGroceryKeys.length}/{totalGroceryItems} presi
+                  {grocery.checked}/{totalGroceryItems} presi
                 </span>
               </div>
 
-              {totalGroceryItems === 0 ? (
+              {groceryLoading ? (
+                <div className="py-10 flex justify-center">
+                  <Loader2 className="w-5 h-5 animate-spin text-neutral-400" aria-label="Caricamento lista" />
+                </div>
+              ) : totalGroceryItems === 0 ? (
                 <div className="py-10 text-center border border-dashed border-neutral-200 rounded-2xl">
                   <p className="text-sm font-medium text-neutral-700">
                     Nessun pasto pianificato per questa settimana
@@ -522,20 +534,18 @@ export function MealPlannerView({
                 </div>
               ) : (
                 <div className="space-y-5">
-                  {INGREDIENT_AISLES.map((aisle) => {
-                    const items = groupedGrocery[aisle];
-                    if (items.length === 0) return null;
+                  {grocery.aisles.map(({ aisle, items }) => {
                     return (
                       <div key={aisle} className="space-y-2">
                         <h4 className="text-xs font-semibold text-neutral-500">{aisle}</h4>
                         <div className="divide-y divide-neutral-100 border border-neutral-200/70 rounded-2xl overflow-hidden">
                           {items.map((item) => {
-                            const checked = checkedGroceryKeys.includes(item.key);
+                            const checked = item.checked;
                             return (
                               <button
                                 key={item.key}
                                 type="button"
-                                onClick={() => onToggleGroceryKey(item.key)}
+                                onClick={() => onToggleGroceryItem(item.key, !checked)}
                                 className={`w-full min-h-[44px] px-3.5 py-2.5 flex items-center justify-between gap-3 text-left transition-colors ${
                                   checked ? 'bg-neutral-50/80' : 'bg-white hover:bg-neutral-50'
                                 }`}
@@ -572,7 +582,7 @@ export function MealPlannerView({
                                       : 'text-neutral-800 font-medium'
                                   }`}
                                 >
-                                  {formatAmount(item.quantity)} {item.unit}
+                                  {formatIngredientAmount(item.quantity, item.unit)}
                                 </span>
                               </button>
                             );
@@ -629,6 +639,8 @@ export function MealPlannerView({
                 <div className="space-y-4">
                   <p className="text-xs text-neutral-700 leading-relaxed">
                     {batchGuide.summary}
+                    {batchGuide.estimatedPrepSessionMinutes > 0 &&
+                      ` Sessione di prep stimata: ~${batchGuide.estimatedPrepSessionMinutes} min.`}
                   </p>
 
                   <div className="space-y-3">
@@ -739,6 +751,56 @@ export function MealPlannerView({
           </div>
         )}
       </AnimatePresence>
+    </div>
+  );
+}
+
+function DayCaloriesSummary({
+  day,
+  summary,
+  dailyTarget,
+  weekAverage,
+}: {
+  day: DayOfWeek;
+  summary: WeekDto['calories']['days'][number];
+  dailyTarget: number | null;
+  weekAverage: number | null;
+}) {
+  const perPerson = summary.caloriesPerPerson ?? 0;
+  const ratio = dailyTarget ? Math.min(1, perPerson / dailyTarget) : 0;
+  const delta = summary.deltaFromTarget;
+
+  return (
+    <div className="rounded-2xl sm:rounded-3xl bg-white border border-neutral-200/60 p-4 sm:p-5 space-y-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <div className="flex items-baseline gap-2">
+          <Flame className="w-4 h-4 text-rose-500 self-center" aria-hidden="true" />
+          <span className="text-xl font-bold tabular-nums text-neutral-900">{formatKcal(perPerson)}</span>
+          <span className="text-xs text-neutral-500">a persona · {day}</span>
+        </div>
+        {dailyTarget !== null && delta !== null && (
+          <span
+            className={`text-xs font-medium tabular-nums ${Math.abs(delta) <= dailyTarget * 0.1 ? 'text-emerald-700' : 'text-neutral-600'}`}
+          >
+            {delta > 0 ? '+' : '−'}
+            {Math.abs(Math.round(delta))} kcal rispetto al target ({dailyTarget})
+          </span>
+        )}
+      </div>
+      {dailyTarget !== null && (
+        <div className="h-1.5 rounded-full bg-neutral-100 overflow-hidden" aria-hidden="true">
+          <div className="h-full rounded-full bg-neutral-900 transition-[width] duration-300" style={{ width: `${ratio * 100}%` }} />
+        </div>
+      )}
+      <p className="text-[11px] text-neutral-500 tabular-nums">
+        {(['Colazione', 'Pranzo', 'Cena', 'Snack'] as const)
+          .filter((m) => summary.byMealType[m] != null)
+          .map((m) => `${m} ${Math.round(summary.byMealType[m]!)}`)
+          .join(' · ')}
+        {weekAverage !== null && ` · media settimana ${Math.round(weekAverage)} kcal/giorno`}
+        {summary.hasEstimates && ' · include stime'}
+        {summary.slotsWithoutCalories > 0 && ` · ${summary.slotsWithoutCalories} pasti senza dati`}
+      </p>
     </div>
   );
 }

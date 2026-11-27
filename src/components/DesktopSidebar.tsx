@@ -46,7 +46,7 @@ export function DesktopSidebar({
             Mensa
           </span>
           <span className="text-[11px] text-neutral-500 block truncate">
-            Ricettario & Meal Prep
+            Recipes & Meal Prep
           </span>
         </div>
       </div>
@@ -55,7 +55,7 @@ export function DesktopSidebar({
       <div className="flex-1 overflow-y-auto px-3 py-4 space-y-6">
         <div>
           <p className="px-3 mb-1.5 text-[11px] font-semibold text-neutral-400">
-            Cucina
+            Kitchen
           </p>
           <nav className="space-y-1" aria-label="Menu laterale">
             <button
@@ -72,7 +72,7 @@ export function DesktopSidebar({
             >
               <span className="flex items-center gap-2.5">
                 <UtensilsCrossed className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Tutte le ricette</span>
+                <span>All Recipes</span>
               </span>
               <span
                 className={`text-[11px] font-mono tabular-nums ${
@@ -118,7 +118,7 @@ export function DesktopSidebar({
             >
               <span className="flex items-center gap-2.5">
                 <ShoppingBag className="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Lista Spesa & Prep</span>
+                <span>Grocery List & Prep</span>
               </span>
             </button>
 
@@ -142,7 +142,7 @@ export function DesktopSidebar({
         {/* Categories Section */}
         <div>
           <p className="px-3 mb-1.5 text-[11px] font-semibold text-neutral-400">
-            Categorie
+            Categories
           </p>
           <div className="space-y-0.5">
             {RECIPE_CATEGORIES.map((category) => {
@@ -183,7 +183,7 @@ export function DesktopSidebar({
       {/* Bottom Weekly Meal Prep Readiness Card — inspired by Screen 2 */}
       <div className="p-3 border-t border-neutral-100 space-y-2.5">
         <div className="rounded-xl bg-[#F7F8FA] border border-neutral-200/80 p-3.5">
-          <p className="text-xs font-semibold text-neutral-900">Piano settimanale</p>
+          <p className="text-xs font-semibold text-neutral-900">Weekly Plan</p>
           <p className="text-[11px] text-neutral-500 mt-0.5">
             Pasti assegnati tra pranzi e cene della settimana.
           </p>
@@ -230,7 +230,7 @@ export function DesktopSidebar({
           className="w-full h-9 rounded-lg border border-neutral-200 bg-white hover:bg-neutral-50 text-xs font-medium text-neutral-800 flex items-center justify-center gap-1.5 transition-colors"
         >
           <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          <span>Aggiungi ricetta</span>
+          <span>Add Recipe</span>
         </button>
       </div>
     </aside>

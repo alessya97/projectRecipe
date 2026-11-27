@@ -4,6 +4,7 @@ import {
   Check,
   Clock,
   Edit3,
+  Flame,
   Minus,
   Plus,
   Snowflake,
@@ -11,8 +12,9 @@ import {
   Trash2,
   Users,
 } from 'lucide-react';
+import { caloriesLabel, formatKcal } from '../api/adapters';
 import type { DayOfWeek, MealSlot, Recipe } from '../types';
-import { DAYS_OF_WEEK, MEAL_SLOTS, formatScaledQuantity } from '../utils/mealPrep';
+import { DAYS_OF_WEEK, MEAL_SLOTS, formatScaledAmount } from '../utils/mealPrep';
 import { RecipeImage } from './CategoryIcon';
 
 interface RecipeDetailContentProps {
@@ -36,6 +38,9 @@ export function RecipeDetailContent({
   compactHeader = false,
 }: RecipeDetailContentProps) {
   const [servings, setServings] = useState<number>(recipe.servings);
+  const kcal = recipe.calories;
+  const factor = servings / (recipe.servings > 0 ? recipe.servings : 1);
+
   const [selectedDay, setSelectedDay] = useState<DayOfWeek>('Lunedì');
   const [selectedSlot, setSelectedSlot] = useState<MealSlot>('Pranzo');
   const [assignedFeedback, setAssignedFeedback] = useState(false);
@@ -84,6 +89,17 @@ export function RecipeDetailContent({
                   <Tag className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
                   <span className="font-medium text-neutral-700">{recipe.category}</span>
                 </span>
+                {kcal?.perServing != null && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span className="inline-flex items-center gap-1.5">
+                      <Flame className="w-3.5 h-3.5 text-rose-500" aria-hidden="true" />
+                      <span className="tabular-nums font-medium text-neutral-700">
+                        {formatKcal(kcal.perServing)}/porz.
+                      </span>
+                    </span>
+                  </>
+                )}
                 {recipe.tags.length > 0 && (
                   <>
                     <span aria-hidden="true">·</span>
@@ -123,6 +139,47 @@ export function RecipeDetailContent({
               )}
             </div>
           </div>
+
+          {/* Kcal: valore, origine e stima AI degli ingredienti mancanti */}
+          {kcal && (
+            <div className="rounded-xl bg-white border border-neutral-200/80 p-3.5 space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <div className="flex items-baseline gap-2">
+                  <Flame className="w-4 h-4 text-rose-500 self-center" aria-hidden="true" />
+                  <span className="text-lg font-bold tabular-nums text-neutral-900">
+                    {formatKcal(kcal.perServing)}
+                  </span>
+                  <span className="text-xs text-neutral-500">a porzione</span>
+                </div>
+                <span
+                  className={`text-[11px] font-medium px-2 py-0.5 rounded-full ${
+                    kcal.source === 'calculated'
+                      ? 'bg-emerald-50 text-emerald-800'
+                      : kcal.source === 'manual'
+                        ? 'bg-sky-50 text-sky-800'
+                        : 'bg-amber-50 text-amber-800'
+                  }`}
+                >
+                  {caloriesLabel(kcal.source, kcal.coverage)}
+                </span>
+              </div>
+              {kcal.perServing != null && (
+                <p className="text-xs text-neutral-500 tabular-nums">
+                  {servings} porz. = {formatKcal(kcal.perServing * servings)}
+                  {kcal.coverage < 1 && !kcal.isManualOverride && ' (valore minimo: mancano alcuni ingredienti)'}
+                </p>
+              )}
+              {kcal.missingIngredients.length > 0 && !kcal.isManualOverride && (
+                <p className="text-[11px] text-neutral-500 pt-1">
+                  Senza dati: {kcal.missingIngredients.join(', ')}. Puoi inserire le kcal per porzione con{' '}
+                  <button type="button" onClick={() => onEdit(recipe)} className="font-semibold text-neutral-800 hover:underline">
+                    Modifica
+                  </button>
+                  .
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Meal Prep Conservation Note */}
           {recipe.mealPrepNotes && (
@@ -231,9 +288,19 @@ export function RecipeDetailContent({
                 key={ing.id}
                 className="px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs"
               >
-                <span className="text-neutral-800 font-medium">{ing.name}</span>
+                <span className="text-neutral-800 font-medium min-w-0">
+                  {ing.name}
+                  {ing.calories != null && (
+                    <span
+                      className="block text-[10px] font-normal text-neutral-400 tabular-nums"
+                      title={caloriesLabel(ing.caloriesSource)}
+                    >
+                      {Math.round(ing.calories * factor)} kcal{ing.caloriesSource === 'estimated' ? ' · stima' : ''}
+                    </span>
+                  )}
+                </span>
                 <span className="font-mono tabular-nums text-neutral-600 whitespace-nowrap shrink-0">
-                  {formatScaledQuantity(ing.quantity, recipe.servings, servings)} {ing.unit}
+                  {formatScaledAmount(ing.quantity, ing.unit, recipe.servings, servings)}
                 </span>
               </li>
             ))}
