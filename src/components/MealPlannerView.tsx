@@ -26,9 +26,9 @@ import {
   DAYS_OF_WEEK,
   MEAL_SLOTS,
   MEAL_SLOT_TIMES,
-  formatAmount,
   getWeekDayDates,
 } from '../utils/mealPrep';
+import { formatIngredientAmount } from '../utils/units';
 import { RecipeImage } from './CategoryIcon';
 
 interface MealPlannerViewProps {
@@ -130,7 +130,7 @@ export function MealPlannerView({
                     : 'text-neutral-600 hover:text-neutral-900'
                 }`}
               >
-                Piano ({plan.length})
+                Plan ({plan.length})
               </button>
               <button
                 type="button"
@@ -141,7 +141,7 @@ export function MealPlannerView({
                     : 'text-neutral-600 hover:text-neutral-900'
                 }`}
               >
-                Lista Spesa ({totalGroceryItems})
+                Grocery List ({totalGroceryItems})
               </button>
             </div>
 
@@ -159,8 +159,8 @@ export function MealPlannerView({
               <button
                 type="button"
                 onClick={onOpenNewRecipe}
-                aria-label="Nuova ricetta"
-                title="Nuova ricetta"
+                aria-label="New Recipe"
+                title="New Recipe"
                 className="w-10 h-10 rounded-full bg-white border border-neutral-200/70 shadow-xs hover:bg-neutral-50 flex items-center justify-center text-neutral-800 transition-colors shrink-0"
               >
                 <PenSquare className="w-4 h-4" aria-hidden="true" />
@@ -504,7 +504,7 @@ export function MealPlannerView({
                 <div className="flex items-center gap-2">
                   <ShoppingBag className="w-4 h-4 text-neutral-900" aria-hidden="true" />
                   <h3 className="text-sm font-bold text-neutral-900">
-                    Lista della Spesa Aggregata
+                    Grocery List
                   </h3>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-neutral-500">
@@ -582,7 +582,7 @@ export function MealPlannerView({
                                       : 'text-neutral-800 font-medium'
                                   }`}
                                 >
-                                  {formatAmount(item.quantity)} {item.unit}
+                                  {formatIngredientAmount(item.quantity, item.unit)}
                                 </span>
                               </button>
                             );

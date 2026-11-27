@@ -154,7 +154,7 @@ export function RecipesView({
                   }}
                   className="inline-flex items-center gap-1.5 text-lg font-bold text-neutral-900 min-h-[44px]"
                 >
-                  <span>Recenti</span>
+                  <span>Recent</span>
                   <ChevronRight className="w-4 h-4 text-neutral-600" aria-hidden="true" />
                 </button>
 
@@ -294,7 +294,7 @@ export function RecipesView({
                     LA TUA RACCOLTA
                   </p>
                   <h2 className="font-display text-3xl font-bold tracking-tight text-neutral-900 mt-0.5">
-                    {selectedCategory === 'Tutte' ? 'Recenti' : selectedCategory}
+                    {selectedCategory === 'Tutte' ? 'Recent' : selectedCategory}
                   </h2>
                 </div>
                 <span className="text-xs font-mono tabular-nums text-neutral-500 pb-1">
@@ -344,7 +344,7 @@ export function RecipesView({
                     onClick={onOpenNewRecipe}
                     className="mt-4 px-4 py-2.5 rounded-full bg-neutral-900 text-white text-xs font-semibold"
                   >
-                    Nuova Ricetta
+                    New Recipe
                   </button>
                 </div>
               ) : (
@@ -404,7 +404,7 @@ export function RecipesView({
 
           <button
             type="button"
-            aria-label="Nuova ricetta"
+            aria-label="New Recipe"
             onClick={onOpenNewRecipe}
             className="pointer-events-auto min-h-[48px] min-w-[48px] rounded-full bg-white/95 backdrop-blur-md border border-neutral-200/80 shadow-[0_6px_20px_rgba(15,23,42,0.08)] flex items-center justify-center text-neutral-800 active:scale-95 transition-transform"
           >
@@ -421,7 +421,7 @@ export function RecipesView({
             <section aria-label="Ricette recenti" className="w-full">
               <div className="flex items-center justify-between mb-2">
                 <div className="flex items-center gap-2.5">
-                  <h2 className="text-sm font-bold text-neutral-900">Recenti</h2>
+                  <h2 className="text-sm font-bold text-neutral-900">Recent</h2>
                   <span className="text-xs text-neutral-500 tabular-nums">
                     {recipes.length} ricette salvate
                   </span>
@@ -578,7 +578,7 @@ export function RecipesView({
                   onClick={onOpenNewRecipe}
                   className="mt-4 px-4 py-2 rounded-lg bg-neutral-900 text-white text-xs font-semibold"
                 >
-                  Nuova Ricetta
+                  New Recipe
                 </button>
               </div>
             ) : (

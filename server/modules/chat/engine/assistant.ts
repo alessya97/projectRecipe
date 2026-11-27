@@ -7,6 +7,7 @@
  * (`buildActions`) usata per qualunque proposta applicabile al planner.
  */
 import type { MealTypeName } from '../../../lib/week';
+import { formatIngredientAmount, isNegligibleUnit } from '../../../../src/utils/units';
 import { normalizeText, round1 } from '../../nutrition/calories';
 import type { getMealPrepPlan } from '../../planner/mealPrep.service';
 import type { WeekDto } from '../../planner/planner.service';
@@ -69,7 +70,6 @@ const recipeKcal = (r: RecipeWithRelations) =>
     : `${kcal(r.caloriesPerServing)}/porz.${r.caloriesSource === 'estimated' ? ' (stima)' : r.caloriesSource === 'manual' ? ' (inserite a mano)' : ''}`;
 const minutes = (r: RecipeWithRelations) => r.prepTimeMinutes + r.cookTimeMinutes;
 const recipeLine = (r: RecipeWithRelations) => `• ${r.title} — ${recipeKcal(r)} · ${minutes(r)} min · ${r.category}`;
-const qty = (q: number) => (Number.isInteger(q) ? String(q) : String(round1(q)).replace('.', ','));
 const list = (items: string[]) =>
   items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} e ${items[items.length - 1]}`;
 
@@ -282,7 +282,10 @@ function lightenRecipe(recipe: RecipeWithRelations): AssistantReply {
       `Le kcal di «${recipe.title}» sono inserite a mano (${kcal(recipe.manualCaloriesPerServing)}/porz.), quindi non posso calcolare l'effetto di una modifica agli ingredienti. Togli il valore manuale nel form per usare il calcolo automatico.`,
     );
   }
-  const known = recipe.ingredients.filter((i) => i.calories !== null && i.calories > 0);
+  // Solo ingredienti con quantità: un "q.b." non si può ridurre del 30%.
+  const known = recipe.ingredients.filter(
+    (i): i is typeof i & { quantity: number } => i.calories !== null && i.calories > 0 && i.quantity !== null,
+  );
   const total = known.reduce((n, i) => n + (i.calories ?? 0), 0);
   if (!known.length || !total) {
     return reply('lighten_recipe', `Per «${recipe.title}» non ho abbastanza dati sulle kcal degli ingredienti per proporti una versione più leggera.`);
@@ -297,7 +300,7 @@ function lightenRecipe(recipe: RecipeWithRelations): AssistantReply {
   return reply(
     'lighten_recipe',
     `In «${recipe.title}» (${recipeKcal(recipe)}) l'ingrediente che pesa di più è ${top.name}: ${kcal(top.calories)}, il ${share}% del totale.\n\n` +
-      `Ti propongo di ridurlo da ${qty(top.quantity)} a ${qty(newQty)} ${top.unit} (circa −30%). Qui sotto vedi le kcal per porzione prima e dopo, calcolate sui tuoi ingredienti.` +
+      `Ti propongo di ridurlo da ${formatIngredientAmount(top.quantity, top.unit)} a ${formatIngredientAmount(newQty, top.unit)} (circa −30%). Qui sotto vedi le kcal per porzione prima e dopo, calcolate sui tuoi ingredienti.` +
       (others.length ? `\n\nGli altri ingredienti più calorici sono ${list(others)}.` : ''),
     {
       recipeAdjustments: [
@@ -423,7 +426,7 @@ function recipeInfo(recipe: RecipeWithRelations, t: string, servings: number | n
       ? `Le kcal di «${recipe.title}» non sono disponibili: ${recipe.ingredients.filter((i) => i.calories === null).map((i) => i.name).join(', ') || 'mancano i dati'}. Puoi inserirle a mano modificando la ricetta.`
       : `«${recipe.title}»: ${recipeKcal(recipe)}, ${kcal(recipe.caloriesPerServing * portions)} per ${portions} porzion${portions === 1 ? 'e' : 'i'}.` +
         (recipe.caloriesCoverage < 1 && recipe.caloriesSource !== 'manual'
-          ? ` È un valore minimo: mancano i dati di ${recipe.ingredients.filter((i) => i.calories === null).map((i) => i.name).join(', ')}.`
+          ? ` È un valore minimo: mancano i dati di ${recipe.ingredients.filter((i) => i.calories === null && !isNegligibleUnit(i.unit)).map((i) => i.name).join(', ')}.`
           : '');
 
   const parts: string[] = [];
@@ -432,7 +435,7 @@ function recipeInfo(recipe: RecipeWithRelations, t: string, servings: number | n
     parts.push(
       `Ingredienti per ${portions} porzion${portions === 1 ? 'e' : 'i'}:\n` +
         recipe.ingredients
-          .map((i) => `• ${qty(i.quantity * factor)} ${i.unit} ${i.name}${i.calories !== null ? ` (${kcal(i.calories * factor)})` : ''}`)
+          .map((i) => `• ${formatIngredientAmount(i.quantity === null ? null : i.quantity * factor, i.unit)} ${i.name}${i.calories !== null ? ` (${kcal(i.calories * factor)})` : ''}`)
           .join('\n'),
     );
   }
@@ -501,7 +504,7 @@ async function shopping(ctx: AssistantContext): Promise<AssistantReply> {
     (a) =>
       `${a.aisle}: ${a.items
         .slice(0, 5)
-        .map((i) => `${i.name} ${qty(i.quantity)} ${i.unit}${i.checked ? ' ✓' : ''}`)
+        .map((i) => `${i.name} ${formatIngredientAmount(i.quantity, i.unit)}${i.checked ? ' ✓' : ''}`)
         .join(', ')}${a.items.length > 5 ? ` e altri ${a.items.length - 5}` : ''}`,
   );
   return reply(

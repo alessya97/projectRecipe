@@ -1,5 +1,5 @@
 import React from 'react';
-import { CalendarDays, LogOut, Plus, Search, ShoppingBag, Sparkles, Utensils } from 'lucide-react';
+import { CalendarDays, Plus, Search, ShoppingBag, Sparkles, Utensils } from 'lucide-react';
 import { motion } from 'motion/react';
 import type { ActiveTab } from '../types';
 
@@ -10,25 +10,24 @@ interface TopNavProps {
   onSearchChange: (q: string) => void;
   onOpenNewRecipe: () => void;
   hideMobileTopBar?: boolean;
-  onLogout: () => void;
 }
 
 const DESKTOP_TABS: { id: ActiveTab; label: string }[] = [
-  { id: 'recipes', label: 'Ricettario' },
+  { id: 'recipes', label: 'Recipes' },
   { id: 'planner', label: 'Meal Planner' },
-  { id: 'grocery', label: 'Lista Spesa' },
+  { id: 'grocery', label: 'Grocery List' },
   { id: 'ai', label: 'AI Chef' },
 ];
 
 const MOBILE_TABS: { id: ActiveTab; label: string; icon: 'recipes' | 'ai' | 'planner' }[] = [
-  { id: 'recipes', label: 'Ricette', icon: 'recipes' },
+  { id: 'recipes', label: 'Recipes', icon: 'recipes' },
   { id: 'ai', label: 'AI Chef', icon: 'ai' },
   { id: 'planner', label: 'Planner', icon: 'planner' },
 ];
 
 const PAGE_TITLES: Record<ActiveTab, { title: string; subtitle: string }> = {
   recipes: {
-    title: 'Ricettario',
+    title: 'Recipes',
     subtitle: 'Organizza le tue ricette personali, porzioni e note di conservazione',
   },
   planner: {
@@ -36,7 +35,7 @@ const PAGE_TITLES: Record<ActiveTab, { title: string; subtitle: string }> = {
     subtitle: 'Pianifica pranzi e cene della settimana ottimizzando le preparazioni',
   },
   grocery: {
-    title: 'Lista della Spesa',
+    title: 'Grocery List',
     subtitle: 'Ingredienti aggregati automaticamente dal tuo piano settimanale',
   },
   ai: {
@@ -52,7 +51,6 @@ export function TopNav({
   onSearchChange,
   onOpenNewRecipe,
   hideMobileTopBar = false,
-  onLogout,
 }: TopNavProps) {
   const effectiveMobileTab: ActiveTab = activeTab === 'grocery' ? 'planner' : activeTab;
   const pageInfo = PAGE_TITLES[activeTab];
@@ -115,7 +113,7 @@ export function TopNav({
             <button
               type="button"
               onClick={() => onChangeTab('grocery')}
-              aria-label="Lista della Spesa"
+              aria-label="Grocery List"
               className={`min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900 ${
                 activeTab === 'grocery'
                   ? 'bg-neutral-900 text-white'
@@ -123,14 +121,6 @@ export function TopNav({
               }`}
             >
               <ShoppingBag className="w-4 h-4" aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              onClick={onLogout}
-              aria-label="Esci"
-              className="min-h-[44px] min-w-[44px] rounded-full flex items-center justify-center bg-[#F5F6F9] text-neutral-700 hover:bg-[#ECEEF3] transition-colors shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
-            >
-              <LogOut className="w-4 h-4" aria-hidden="true" />
             </button>
             </div>
           </div>
@@ -213,7 +203,7 @@ export function TopNav({
             className="h-9 px-4 rounded-full bg-neutral-900 hover:bg-neutral-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-900"
           >
             <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Nuova Ricetta</span>
+            <span>New Recipe</span>
           </button>
         </div>
       </header>

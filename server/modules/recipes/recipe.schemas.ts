@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { normalizeIngredientUnit, QB_UNIT } from '../../../src/utils/units';
 
 export const RECIPE_CATEGORIES = ['Primi', 'Secondi', 'Dolci', 'Lievitati', 'Colazione', 'Contorni', 'Snack', 'Altro'] as const;
 export const INGREDIENT_AISLES = ['Ortofrutta', 'Latticini & Uova', 'Pesce & Carne', 'Dispensa', 'Surgelati', 'Altro'] as const;
@@ -15,14 +16,27 @@ const ImageUrl = z
     'imageUrl deve essere un URL http(s) o un percorso che inizia con "/".',
   );
 
-export const IngredientInput = z.object({
+/**
+ * Unità normalizzata ("QB", "quanto basta" → "q.b."; "pizzichi" → "pizzico").
+ * Con "q.b." la quantità è sempre null: chi scrive la ricetta non la conosce.
+ * Con tutte le altre unità la quantità è obbligatoria.
+ */
+export const IngredientFields = z.object({
   name: trimmed(120).min(1, 'Nome ingrediente obbligatorio.'),
-  quantity: z.number().min(0, 'La quantità non può essere negativa.').max(100_000),
-  unit: trimmed(24).default('pz'),
+  quantity: z.number().min(0, 'La quantità non può essere negativa.').max(100_000).nullable().optional(),
+  unit: trimmed(24).default('pz').transform(normalizeIngredientUnit),
   aisle: z.enum(INGREDIENT_AISLES).default('Altro'),
   /** Kcal per la quantità indicata. Se presente è un override manuale. */
   calories: z.number().min(0).max(50_000).nullable().optional(),
 });
+
+export const IngredientInput = IngredientFields
+  .superRefine((i, ctx) => {
+    if (i.unit !== QB_UNIT && (i.quantity === null || i.quantity === undefined)) {
+      ctx.addIssue({ code: 'custom', path: ['quantity'], message: 'Indica la quantità oppure usa "q.b.".' });
+    }
+  })
+  .transform((i) => ({ ...i, quantity: i.unit === QB_UNIT ? null : (i.quantity as number) }));
 export type IngredientInput = z.infer<typeof IngredientInput>;
 
 const RecipeFields = z.object({

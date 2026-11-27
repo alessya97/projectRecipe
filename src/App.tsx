@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { toGrocery, toPlan, toRecipe, toRecipeInput } from './api/adapters';
@@ -8,11 +8,9 @@ import {
   setUnauthorizedHandler,
   type ChatMessageDto,
   type ShoppingListDto,
-  type UserDto,
   type WeekDto,
 } from './api/client';
 import { AiChefView } from './components/AiChefView';
-import { AuthScreen } from './components/AuthScreen';
 import { DesktopSidebar } from './components/DesktopSidebar';
 import { MealPlannerView } from './components/MealPlannerView';
 import { RecipeDetailModal } from './components/RecipeDetailModal';
@@ -21,7 +19,8 @@ import { RecipesView } from './components/RecipesView';
 import { TopNav } from './components/TopNav';
 import type { ActiveTab, DayOfWeek, MealSlot, Recipe, RecipeCategory } from './types';
 
-type AuthState = { status: 'loading' } | { status: 'anonymous' } | { status: 'authenticated'; user: UserDto };
+/** Nessun login: all'avvio si riprende (o si crea) il ricettario ospite di questo browser. */
+type SessionState = { status: 'loading' } | { status: 'ready' } | { status: 'error'; message: string };
 type Toast = { message: string; tone: 'success' | 'error' };
 
 const WEEK = 'current';
@@ -30,7 +29,7 @@ const errorMessage = (err: unknown) =>
   err instanceof ApiError ? err.message : 'Qualcosa è andato storto. Riprova.';
 
 export default function App() {
-  const [auth, setAuth] = useState<AuthState>({ status: 'loading' });
+  const [session, setSession] = useState<SessionState>({ status: 'loading' });
 
   // --- Dati dal server -----------------------------------------------------
   const [recipes, setRecipes] = useState<Recipe[]>([]);
@@ -73,17 +72,30 @@ export default function App() {
     setSelectedRecipeId(null);
   }, []);
 
+  // Più 401 in parallelo (es. le richieste di loadAll) devono avviare UNA sola
+  // sessione, altrimenti il server creerebbe più ricettari ospite.
+  const sessionStarting = useRef(false);
+  const startSession = useCallback(() => {
+    if (sessionStarting.current) return;
+    sessionStarting.current = true;
+    setSession({ status: 'loading' });
+    api.session
+      .start()
+      .then(() => setSession({ status: 'ready' }))
+      .catch((err) => setSession({ status: 'error', message: errorMessage(err) }))
+      .finally(() => {
+        sessionStarting.current = false;
+      });
+  }, []);
+
   useEffect(() => {
-    // Qualsiasi 401 (sessione scaduta) riporta alla schermata di login.
+    // Un 401 significa cookie scaduto o cancellato: si riparte con una nuova sessione.
     setUnauthorizedHandler(() => {
       resetData();
-      setAuth({ status: 'anonymous' });
+      startSession();
     });
-    api.auth
-      .me()
-      .then(({ user }) => setAuth({ status: 'authenticated', user }))
-      .catch(() => setAuth({ status: 'anonymous' }));
-  }, [resetData]);
+    startSession();
+  }, [resetData, startSession]);
 
   const loadAll = useCallback(async () => {
     setDataLoading(true);
@@ -111,13 +123,13 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (auth.status === 'authenticated') void loadAll();
-  }, [auth.status, loadAll]);
+    if (session.status === 'ready') void loadAll();
+  }, [session.status, loadAll]);
 
   // La lista della spesa dipende da piano e ricette: si ricarica quando cambiano
   // e la sezione è aperta.
   useEffect(() => {
-    if (auth.status !== 'authenticated' || activeTab !== 'grocery') return;
+    if (session.status !== 'ready' || activeTab !== 'grocery') return;
     let cancelled = false;
     api.planner
       .shoppingList(WEEK)
@@ -126,17 +138,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [auth.status, activeTab, week, recipes, showError]);
-
-  const handleLogout = async () => {
-    try {
-      await api.auth.logout();
-    } finally {
-      resetData();
-      setActiveTab('recipes');
-      setAuth({ status: 'anonymous' });
-    }
-  };
+  }, [session.status, activeTab, week, recipes, showError]);
 
   // --- Ricette ---------------------------------------------------------------
   const refreshWeek = async () => setWeek(await api.planner.getWeek(WEEK));
@@ -307,16 +309,28 @@ export default function App() {
   };
 
   // --- Render ----------------------------------------------------------------
-  if (auth.status === 'loading') {
+  if (session.status === 'loading') {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#F4F4F2]">
-        <Loader2 className="w-6 h-6 animate-spin text-neutral-500" aria-label="Caricamento" />
+        <Loader2 className="w-6 h-6 animate-spin text-neutral-500" aria-label="Loading" />
       </div>
     );
   }
 
-  if (auth.status === 'anonymous') {
-    return <AuthScreen onAuthenticated={(user) => setAuth({ status: 'authenticated', user })} />;
+  if (session.status === 'error') {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center gap-3 px-6 text-center bg-[#F4F4F2]">
+        <AlertCircle className="w-6 h-6 text-rose-500" aria-hidden="true" />
+        <p className="text-sm text-neutral-700">{session.message}</p>
+        <button
+          type="button"
+          onClick={startSession}
+          className="h-9 px-4 rounded-full bg-neutral-900 text-white text-xs font-semibold"
+        >
+          Riprova
+        </button>
+      </div>
+    );
   }
 
   const openNewRecipe = () => {
@@ -334,8 +348,6 @@ export default function App() {
         recipes={recipes}
         plannedCount={plan.length}
         onOpenNewRecipe={openNewRecipe}
-        user={auth.user}
-        onLogout={handleLogout}
       />
 
       <div className="flex-1 flex flex-col min-w-0 min-h-screen lg:min-h-0">
@@ -349,7 +361,6 @@ export default function App() {
           onSearchChange={setSearchQuery}
           onOpenNewRecipe={openNewRecipe}
           hideMobileTopBar={activeTab === 'recipes' && mobileDrillActive}
-          onLogout={handleLogout}
         />
 
         <main className="flex-1 flex flex-col min-h-0 relative">

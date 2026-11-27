@@ -2,13 +2,15 @@ import { notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { toIsoDate } from '../../lib/week';
 import { normalizeText, round1, scaleFactor, toBaseUnit } from '../nutrition/calories';
+import { QB_UNIT, isQuantoBasta } from '../../../src/utils/units';
 import { INGREDIENT_AISLES } from '../recipes/recipe.schemas';
 
 export interface ShoppingItem {
   /** Chiave stabile (nome normalizzato + gruppo di unità), usata per le spunte. */
   key: string;
   name: string;
-  quantity: number;
+  /** null = "q.b.": da comprare, ma senza una quantità precisa. */
+  quantity: number | null;
   unit: string;
   aisle: string;
   checked: boolean;
@@ -16,7 +18,8 @@ export interface ShoppingItem {
 }
 
 /** 1500 g → 1,5 kg; 1200 ml → 1,2 l. */
-function displayUnit(quantity: number, unit: string) {
+function displayUnit(quantity: number, unit: string): { quantity: number | null; unit: string } {
+  if (unit === QB_UNIT) return { quantity: null, unit };
   if (unit === 'g' && quantity >= 1000) return { quantity: round1(quantity / 1000), unit: 'kg' };
   if (unit === 'ml' && quantity >= 1000) return { quantity: round1(quantity / 1000), unit: 'l' };
   return { quantity: unit === 'pz' ? Math.round(quantity * 100) / 100 : round1(quantity), unit };
@@ -29,6 +32,7 @@ function displayUnit(quantity: number, unit: string) {
  * Le quantità si sommano per nome normalizzato e gruppo di unità, con
  * conversione g/kg/hg e ml/l/cucchiai. Unità diverse e non convertibili
  * (es. "1 pz" e "100 g" di cipolla) restano su righe separate.
+ * Gli ingredienti "q.b." compaiono una volta sola, senza quantità.
  */
 export async function getShoppingList(userId: string, weekStart: Date) {
   const plan = await prisma.mealPlan.findUnique({
@@ -47,7 +51,10 @@ export async function getShoppingList(userId: string, weekStart: Date) {
   for (const slot of plan?.slots ?? []) {
     const factor = scaleFactor(slot.servings, slot.recipe.baseServings);
     for (const ing of slot.recipe.ingredients) {
-      const base = toBaseUnit(ing.quantity * factor, ing.unit);
+      const base =
+        ing.quantity === null || isQuantoBasta(ing.unit)
+          ? { quantity: 0, unit: QB_UNIT, kind: 'other' as const }
+          : toBaseUnit(ing.quantity * factor, ing.unit);
       const key = `${normalizeText(ing.name)}__${base.kind === 'other' ? normalizeText(base.unit) : base.unit}`;
       const existing = map.get(key);
       if (existing) {

@@ -9,6 +9,8 @@ import {
   summarizeRecipeCalories,
   type CaloriesSource,
 } from '../nutrition/calories';
+import { isNegligibleUnit } from '../../../src/utils/units';
+import { deleteImagesIfUnused } from '../images/image.service';
 import type { CreateRecipeInput, IngredientInput, UpdateRecipeInput } from './recipe.schemas';
 
 export const recipeInclude = {
@@ -42,7 +44,10 @@ export function toRecipeDto(r: RecipeWithRelations) {
       /** 1 = tutti gli ingredienti hanno kcal; < 1 ⇒ totale per difetto. */
       coverage: r.caloriesCoverage,
       isManualOverride: r.manualCaloriesPerServing !== null,
-      missingIngredients: r.ingredients.filter((i) => i.calories === null).map((i) => i.name),
+      // "q.b." e "pizzico" non contano: il loro apporto è trascurabile o non quantificabile.
+      missingIngredients: r.ingredients
+        .filter((i) => i.calories === null && !isNegligibleUnit(i.unit))
+        .map((i) => i.name),
     },
     ingredients: r.ingredients.map((i) => ({
       id: i.id,
@@ -65,7 +70,7 @@ export type RecipeDto = ReturnType<typeof toRecipeDto>;
 // Calcolo kcal degli ingredienti
 // ---------------------------------------------------------------------------
 
-const sameIngredient = (a: { name: string; quantity: number; unit: string }, b: typeof a) =>
+const sameIngredient = (a: { name: string; quantity: number | null; unit: string }, b: typeof a) =>
   normalizeText(a.name) === normalizeText(b.name) &&
   a.quantity === b.quantity &&
   normalizeText(a.unit) === normalizeText(b.unit);
@@ -228,6 +233,10 @@ export async function updateRecipe(userId: string, id: string, input: UpdateReci
       data: { ...scalarFields, baseServings, manualCaloriesPerServing: manual, ...summary },
       include: recipeInclude,
     });
+    // Foto sostituita o rimossa → la vecchia si elimina se nessun'altra ricetta la usa.
+    if (input.imageUrl !== undefined && existing.imageUrl !== updated.imageUrl) {
+      await deleteImagesIfUnused(tx, userId, [existing.imageUrl]);
+    }
     return toRecipeDto(updated);
   };
 
@@ -235,10 +244,14 @@ export async function updateRecipe(userId: string, id: string, input: UpdateReci
 }
 
 export async function deleteRecipe(userId: string, id: string): Promise<void> {
-  // deleteMany con userId: elimina solo se appartiene all'utente.
-  // Gli slot del planner che la usano vengono rimossi in cascata dal DB.
-  const { count } = await prisma.recipe.deleteMany({ where: { id, userId } });
-  if (count === 0) throw notFound('Ricetta');
+  await prisma.$transaction(async (tx) => {
+    const recipe = await tx.recipe.findFirst({ where: { id, userId }, select: { imageUrl: true } });
+    // deleteMany con userId: elimina solo se appartiene all'utente.
+    // Gli slot del planner che la usano vengono rimossi in cascata dal DB.
+    const { count } = await tx.recipe.deleteMany({ where: { id, userId } });
+    if (count === 0) throw notFound('Ricetta');
+    await deleteImagesIfUnused(tx, userId, [recipe?.imageUrl]);
+  });
 }
 
 /** Ricalcola le kcal dalla tabella (es. dopo un aggiornamento della tabella nutrizionale). */
@@ -270,7 +283,7 @@ export async function scaleRecipe(userId: string, id: string, servings: number) 
     factor: Math.round(factor * 1000) / 1000,
     ingredients: r.ingredients.map((i) => ({
       name: i.name,
-      quantity: round1(i.quantity * factor),
+      quantity: i.quantity === null ? null : round1(i.quantity * factor),
       unit: i.unit,
       aisle: i.aisle,
       calories: i.calories === null ? null : round1(i.calories * factor),

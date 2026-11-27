@@ -36,10 +36,11 @@ enum ChatRole {
   assistant
 }
 
+/// Nessun login: ogni browser riceve un utente "ospite" anonimo, legato a un
+/// cookie di sessione httpOnly. L'email resta opzionale (es. utente demo del seed).
 model User {
   id                 String   @id @default(uuid()) @db.Uuid
-  email              String   @unique // salvata sempre lowercase
-  passwordHash       String
+  email              String?  @unique // salvata sempre lowercase
   displayName        String?
   dailyCalorieTarget Int?
   createdAt          DateTime @default(now())
@@ -50,6 +51,7 @@ model User {
   slots        MealPlanSlot[]
   chatSessions ChatSession[]
   chatMessages ChatMessage[]
+  images       RecipeImage[]
 }
 
 model Recipe {
@@ -91,7 +93,7 @@ model RecipeIngredient {
   recipeId       String         @db.Uuid
   position       Int
   name           String         @db.VarChar(120)
-  quantity       Float
+  quantity       Float? // null solo con unit = "q.b." (CHECK in migrazione)
   unit           String         @db.VarChar(24)
   aisle          String         @db.VarChar(40)
   calories       Float? // kcal per la quantità indicata (porzioni base)
@@ -111,6 +113,21 @@ model RecipeStep {
   recipe Recipe @relation(fields: [recipeId], references: [id], onDelete: Cascade)
 
   @@unique([recipeId, stepNumber])
+}
+
+/// Foto caricata dall'utente per una ricetta (già ridimensionata dal browser).
+/// Servita da GET /api/images/:id; Recipe.imageUrl la referenzia come "/api/images/<id>".
+model RecipeImage {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  mimeType  String   @db.VarChar(40)
+  size      Int
+  data      Bytes
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
 }
 
 /// Un piano per utente per settimana (weekStart = lunedì).

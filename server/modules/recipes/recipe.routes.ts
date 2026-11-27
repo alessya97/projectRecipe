@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { currentUserId } from '../../middleware/auth';
+import { currentUserId } from '../../middleware/session';
 import { CreateRecipeInput, IdParam, ListRecipesQuery, ScaleQuery, UpdateRecipeInput } from './recipe.schemas';
 import * as recipes from './recipe.service';
 

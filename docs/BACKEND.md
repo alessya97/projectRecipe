@@ -2,7 +2,7 @@
 
 Backend di Mensa: ricettario personale con calcolo delle kcal, meal prep planner, lista della spesa e chatbot AI.
 
-**Stack:** Node.js 22 · TypeScript · Express 5 · PostgreSQL · Prisma 7 · Zod 4 · JWT (cookie httpOnly) · assistente conversazionale locale (nessun servizio AI esterno)
+**Stack:** Node.js 22 · TypeScript · Express 5 · PostgreSQL · Prisma 7 · Zod 4 · sessione ospite anonima (JWT in cookie httpOnly, nessun login) · assistente conversazionale locale (nessun servizio AI esterno)
 
 ---
 
@@ -14,7 +14,7 @@ Browser (React + Vite)
    ▼
 Express 5 (server/index.ts) ─── in sviluppo serve anche il frontend via Vite middleware
    │
-   ├─ middleware: requestId + log · helmet · CORS (opz.) · rate limit · JSON-only · requireAuth
+   ├─ middleware: requestId + log · helmet · CORS (opz.) · rate limit · JSON-only · requireSession
    ├─ routes      → validano l'input con Zod, leggono userId dalla sessione
    ├─ services    → logica di dominio (kcal, planner, spesa, meal prep, chat)
    │      └─ chat/engine → assistente locale a regole sui dati dell'utente
@@ -34,11 +34,12 @@ server/
 │   ├── prisma.ts            # PrismaClient con adapter pg
 │   └── week.ts              # giorni, pasti, normalizzazione settimana (lunedì)
 ├── middleware/
-│   ├── auth.ts              # JWT: firma, cookie, requireAuth
+│   ├── session.ts           # sessione ospite: firma JWT, cookie, requireSession
 │   ├── errorHandler.ts      # Zod / Prisma / AppError → formato errore unico
-│   └── security.ts          # requestId, rate limit (api / auth / ai), guard JSON anti-CSRF
+│   └── security.ts          # requestId, rate limit (api / nuove sessioni / chat), guard JSON anti-CSRF
 ├── modules/
-│   ├── auth/                # registrazione, login, profilo (target kcal), cancellazione account
+│   ├── session/             # sessione ospite (accesso libero), profilo (target kcal)
+│   ├── images/              # upload e lettura delle foto delle ricette
 │   ├── recipes/             # CRUD, scala porzioni, ricalcolo e stima kcal, ricette di esempio
 │   ├── nutrition/           # tabella alimenti (112 voci) + conversioni unità + aggregazione kcal
 │   ├── planner/             # settimana/slot, kcal per giorno, lista spesa, meal prep
@@ -67,9 +68,10 @@ User 1─* Recipe 1─* RecipeIngredient
 
 | Tabella | Campi principali | Vincoli e indici |
 |---|---|---|
-| **User** | email (unique, lowercase), passwordHash (bcrypt 12), displayName, dailyCalorieTarget | CHECK target 800–6000 |
+| **User** | email? (unique, solo utente demo), displayName, dailyCalorieTarget — un utente ospite per browser | CHECK target 800–6000 |
+| **RecipeImage** | userId, mimeType, size, data (bytea) | CHECK size ≤ 5 MB · idx (userId, createdAt) |
 | **Recipe** | title, description, category, baseServings, prep/cookTimeMinutes, tags[], mealPrepNotes, imageUrl, **caloriesPerServing, totalCalories, caloriesSource, caloriesCoverage, manualCaloriesPerServing** | CHECK porzioni 1–100, kcal ≥ 0, coverage 0–1 · idx (userId, updatedAt), (userId, category) · unique (id, userId) |
-| **RecipeIngredient** | position, name, quantity, unit, aisle, calories, caloriesSource | unique (recipeId, position) · CHECK quantity ≥ 0 |
+| **RecipeIngredient** | position, name, quantity? (null = q.b.), unit, aisle, calories, caloriesSource | unique (recipeId, position) · CHECK quantity ≥ 0 · CHECK quantity null ⇔ unit = 'q.b.' |
 | **RecipeStep** | stepNumber, instruction | unique (recipeId, stepNumber) |
 | **MealPlan** | weekStart (date), notes | unique (userId, weekStart) · CHECK weekStart = lunedì |
 | **MealPlanSlot** | dayIndex 0–6, mealType (Colazione/Pranzo/Cena/Snack/Prep), recipeId, servings, notes, isCompleted | unique (planId, dayIndex, mealType) · CHECK servings 1–50 |
@@ -90,7 +92,7 @@ User 1─* Recipe 1─* RecipeIngredient
    - tabella interna (match sulla voce più specifica + conversione dell'unità) → `calculated`;
    - valore manuale o stimato già presente sullo stesso ingrediente → conservato;
    - altrimenti → `unknown` (mai inventato).
-2. **Conversioni:** g/kg/hg, ml/cl/dl/l (con densità: l'olio pesa 0,92 g/ml), cucchiaio 15 ml, cucchiaino 5 ml, `pz` (peso medio per alimento), unità specifiche (fetta, gambo, spicchio, rametto…). `q.b.` → `unknown`.
+2. **Conversioni:** g/kg/hg, ml/cl/dl/l (con densità: l'olio pesa 0,92 g/ml), cucchiaio 15 ml, cucchiaino 5 ml, `pz` (peso medio per alimento), unità specifiche (fetta, gambo, spicchio, rametto…). `q.b.` → nessuna quantità, kcal `unknown`. Gli ingredienti `q.b.`/`pizzico` senza kcal note **non** abbassano la copertura (sale, pepe, spezie non rendono "stimata" una ricetta). Le unità sono normalizzate da `src/utils/units.ts`, condiviso con il frontend ("QB", "quanto basta" → `q.b.`; "pizzichi" → `pizzico`).
 3. **Per ricetta:** `manual` se c'è un override; `calculated` se tutti gli ingredienti sono noti; `estimated` se ci sono valori stimati o ingredienti ignoti. In quest'ultimo caso `coverage < 1` significa che il totale è un **minimo**, non il valore reale. Il ricalcolo avviene a ogni modifica di ingredienti, porzioni o override.
 4. **Dati mancanti:** gli ingredienti `unknown` restano tali (nessuna stima inventata); l'utente può impostare le kcal per porzione a mano.
 5. **Nel planner:** kcal slot = kcal/porzione × porzioni. Per giorno: `caloriesPerPerson` (1 porzione per pasto, confrontabile con il target) e `caloriesCooked` (tutto ciò che si cucina). Per settimana: totale, media sui giorni pianificati, flag `hasEstimates`, `slotsWithoutCalories`.
@@ -118,17 +120,24 @@ Tutte le route sono sotto `/api`. Corpo e risposte sono in JSON. Le route segnat
 | 503 | `SERVICE_UNAVAILABLE` |
 | 500 | `INTERNAL_ERROR` |
 
-### Auth
+### Sessione (accesso libero)
+Nessun login: ogni browser ha un proprio ricettario anonimo. 🔒 = richiede il cookie di sessione (altrimenti 401: il frontend chiama di nuovo `POST /session`).
+
 | Metodo | Path | Body | Risposta |
 |---|---|---|---|
-| POST | `/auth/register` | `{ email, password (≥8, lettere+numeri), displayName?, withSampleData?=true }` | 201 `{ user }` + cookie |
-| POST | `/auth/login` | `{ email, password }` | `{ user }` + cookie |
-| POST | `/auth/logout` | — | 204 |
-| GET 🔒 | `/auth/me` | — | `{ user }` |
-| PATCH 🔒 | `/auth/me` | `{ displayName?, dailyCalorieTarget? }` | `{ user }` |
-| DELETE 🔒 | `/auth/me` | — | 204 (elimina tutto) |
+| POST | `/session` | `{ withSampleData?=true }` (facoltativo) | Cookie valido → 200 `{ user, created: false }` (cookie rinnovato). Altrimenti 201 `{ user, created: true }` + nuovo cookie, ricettario con le ricette di esempio. Limite: 20 nuove sessioni / 15 min per IP. |
+| GET 🔒 | `/session/me` | — | `{ user }` |
+| PATCH 🔒 | `/session/me` | `{ displayName?, dailyCalorieTarget? }` | `{ user }` |
 
-`user = { id, email, displayName, dailyCalorieTarget, createdAt }`
+`user = { id, displayName, dailyCalorieTarget, createdAt }`
+
+### Foto
+| Metodo | Path | Note |
+|---|---|---|
+| POST 🔒 | `/images` | Corpo binario con `Content-Type: image/jpeg \| image/png \| image/webp`, max 5 MB; il tipo è verificato sui magic byte. → 201 `{ id, url }`. Il browser ridimensiona (1600 px) e rimuove l'EXIF prima dell'invio. |
+| GET | `/images/:id` | Pubblica (UUID non indovinabile), `Cache-Control: immutable`. |
+
+`url` (`/api/images/<id>`) va salvato in `imageUrl` della ricetta. Una foto sostituita/rimossa o di una ricetta eliminata viene cancellata se non più usata; quelle caricate e mai salvate vengono rimosse dopo 24 h.
 
 ### Ricette 🔒
 | Metodo | Path | Note |
@@ -255,7 +264,7 @@ npm install
 createdb mensa_dev && createdb mensa_test
 cp .env.example .env            # compila DATABASE_URL, TEST_DATABASE_URL, JWT_SECRET
 
-# 3. Migrazioni + utente demo (demo@mensa.local / mensa-demo-2026)
+# 3. Migrazioni + utente demo (facoltativo: ogni browser riceve già un ricettario di esempio)
 npm run db:migrate
 npm run db:seed
 
@@ -275,7 +284,7 @@ npm run lint
 
 | Area | Implementazione |
 |---|---|
-| Sessione | `AuthScreen` (login/registrazione); all'avvio `api.auth.me()`; ogni 401 riporta al login (`setUnauthorizedHandler`); logout in sidebar e barra mobile. Cookie httpOnly, nessun token in `localStorage`. |
+| Sessione | Accesso libero: all'avvio `api.session.start()` riprende o crea il ricettario ospite del browser; un 401 avvia una nuova sessione (una sola anche con più 401 in parallelo). Cookie httpOnly, nessun token in `localStorage`. |
 | Stato | `App.tsx` carica ricette, settimana corrente e ultima chat dal server; `localStorage` non è più usato. Dopo ogni modifica lo stato è sostituito dalla risposta del server (nessun ricalcolo locale). |
 | Mappatura | `src/api/adapters.ts`: `baseServings ↔ servings`, `mealType ↔ slot`, `notes ↔ note`, step `{instruction} ↔ string`. |
 | Ricette | Form con salvataggio asincrono ed errori del server; campo facoltativo "Kcal per porzione" (override manuale). Dettaglio con kcal/porzione, origine del dato, kcal per ingrediente scalate, ingredienti senza dati e rimando a "Modifica" per inserire le kcal a mano. |
@@ -287,4 +296,4 @@ npm run lint
 
 Gli endpoint legacy `/api/chat` e `/api/batch-prep` (non autenticati) sono stati rimossi.
 
-**Se il frontend viene servito da un'altra origine:** imposta `CORS_ORIGINS` e `VITE_API_URL`. Con domini diversi (non solo sottodomini) va impostato anche `sameSite: 'none'` in `sessionCookieOptions()` (`server/middleware/auth.ts`), che richiede HTTPS.
+**Se il frontend viene servito da un'altra origine:** imposta `CORS_ORIGINS` e `VITE_API_URL`. Con domini diversi (non solo sottodomini) va impostato anche `sameSite: 'none'` in `sessionCookieOptions()` (`server/middleware/session.ts`), che richiede HTTPS.

@@ -10,7 +10,8 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   DATABASE_URL: z.string().url('DATABASE_URL deve essere una connection string PostgreSQL'),
   JWT_SECRET: z.string().min(32, 'JWT_SECRET deve avere almeno 32 caratteri'),
-  JWT_EXPIRES_IN_DAYS: z.coerce.number().int().min(1).max(90).default(7),
+  /** Durata del cookie ospite, rinnovata a ogni visita. Alla scadenza il ricettario del browser non è più raggiungibile. */
+  SESSION_EXPIRES_IN_DAYS: z.coerce.number().int().min(1).max(400).default(365),
   /** Origini ammesse per CORS, separate da virgola. Vuoto = solo same-origin. */
   CORS_ORIGINS: z
     .string()

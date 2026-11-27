@@ -4,6 +4,7 @@ import { ipKeyGenerator, rateLimit } from 'express-rate-limit';
 import { env } from '../config/env';
 import { AppError } from '../lib/errors';
 import { logger } from '../lib/logger';
+import { readSessionUserId } from './session';
 
 /** Assegna un ID a ogni richiesta (restituito anche negli errori) e logga la durata. */
 export const requestContext: RequestHandler = (req, res, next) => {
@@ -57,16 +58,20 @@ export const apiLimiter = rateLimit({
   handler: limitHandler('Troppe richieste. Riprova tra qualche minuto.'),
 });
 
-/** Login/registrazione: limite stretto contro brute force. */
-export const authLimiter = rateLimit({
+/**
+ * Creazione di nuovi ricettari ospite: limite per IP contro chi riempirebbe il
+ * DB di utenti vuoti. Chi ha già una sessione valida non viene conteggiato.
+ */
+export const sessionLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   limit: env.NODE_ENV === 'test' ? 1000 : 20,
+  skip: (req) => readSessionUserId(req) !== undefined,
   standardHeaders: 'draft-8',
   legacyHeaders: false,
-  handler: limitHandler('Troppi tentativi di accesso. Riprova tra 15 minuti.'),
+  handler: limitHandler('Troppe nuove sessioni da questa rete. Riprova tra 15 minuti.'),
 });
 
-/** Messaggi alla chat, per utente. Va montato dopo requireAuth. */
+/** Messaggi alla chat, per utente. Va montato dopo requireSession. */
 export const chatLimiter = rateLimit({
   windowMs: 60 * 1000,
   limit: env.CHAT_RATE_LIMIT_PER_MINUTE,

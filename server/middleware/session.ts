@@ -3,6 +3,14 @@ import jwt from 'jsonwebtoken';
 import { env, isProduction } from '../config/env';
 import { unauthorized } from '../lib/errors';
 
+/**
+ * Accesso libero, senza login: al primo avvio il browser chiama
+ * POST /api/session e riceve un utente "ospite" anonimo, legato a un cookie
+ * httpOnly firmato. Ogni browser ha così il proprio ricettario privato, senza
+ * email né password, e tutto il resto del backend continua a ragionare per
+ * `userId` (isolamento dei dati invariato).
+ */
+
 export const SESSION_COOKIE = 'mensa_session';
 const ISSUER = 'mensa-api';
 
@@ -21,7 +29,7 @@ export function signSessionToken(userId: string): string {
     algorithm: 'HS256',
     subject: userId,
     issuer: ISSUER,
-    expiresIn: `${env.JWT_EXPIRES_IN_DAYS}d`,
+    expiresIn: `${env.SESSION_EXPIRES_IN_DAYS}d`,
   });
 }
 
@@ -31,7 +39,7 @@ export function sessionCookieOptions(): CookieOptions {
     secure: isProduction, // solo HTTPS in produzione
     sameSite: 'lax', // non inviato in POST cross-site → mitiga CSRF
     path: '/',
-    maxAge: env.JWT_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
+    maxAge: env.SESSION_EXPIRES_IN_DAYS * 24 * 60 * 60 * 1000,
   };
 }
 
@@ -43,27 +51,31 @@ function extractToken(req: Request): string | undefined {
   return undefined;
 }
 
-/**
- * Richiede un utente autenticato. Accetta il cookie httpOnly (browser) oppure
- * `Authorization: Bearer <token>` (client mobile, test, Postman).
- */
-export function requireAuth(req: Request, _res: Response, next: NextFunction) {
+/** userId della sessione, se il token è presente e valido. Non lancia. */
+export function readSessionUserId(req: Request): string | undefined {
   const token = extractToken(req);
-  if (!token) return next(unauthorized());
+  if (!token) return undefined;
   try {
-    const payload = jwt.verify(token, env.JWT_SECRET, {
-      algorithms: ['HS256'],
-      issuer: ISSUER,
-    });
-    if (typeof payload === 'string' || !payload.sub) throw new Error('payload non valido');
-    req.userId = payload.sub;
-    next();
+    const payload = jwt.verify(token, env.JWT_SECRET, { algorithms: ['HS256'], issuer: ISSUER });
+    return typeof payload !== 'string' && payload.sub ? payload.sub : undefined;
   } catch {
-    next(unauthorized('Sessione scaduta o non valida. Effettua di nuovo il login.'));
+    return undefined;
   }
 }
 
-/** Da usare nei controller dopo `requireAuth`. */
+/**
+ * Richiede una sessione ospite. Senza sessione risponde 401: il frontend
+ * chiama allora POST /api/session e riprova. Accetta il cookie httpOnly
+ * (browser) oppure `Authorization: Bearer <token>` (test, Postman).
+ */
+export function requireSession(req: Request, _res: Response, next: NextFunction) {
+  const userId = readSessionUserId(req);
+  if (!userId) return next(unauthorized('Sessione assente o scaduta.'));
+  req.userId = userId;
+  next();
+}
+
+/** Da usare nei controller dopo `requireSession`. */
 export function currentUserId(req: Request): string {
   if (!req.userId) throw unauthorized();
   return req.userId;

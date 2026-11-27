@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { parseWeekParam } from '../../lib/week';
-import { currentUserId } from '../../middleware/auth';
+import { currentUserId } from '../../middleware/session';
 import { getMealPrepPlan } from './mealPrep.service';
 import {
   ApplyMealsInput,

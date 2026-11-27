@@ -116,7 +116,7 @@ function describe(action: ChatAction) {
         ? {
             icon: <Lightbulb className="w-4 h-4 text-amber-600 shrink-0" aria-hidden="true" />,
             title: `Nuova ricetta: ${action.recipeTitle}`,
-            applyLabel: 'Salva nel Ricettario',
+            applyLabel: 'Salva tra le ricette',
           }
         : {
             icon: <CookingPot className="w-4 h-4 text-neutral-800 shrink-0" aria-hidden="true" />,

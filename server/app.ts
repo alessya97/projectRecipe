@@ -4,13 +4,14 @@ import express, { Router } from 'express';
 import helmet from 'helmet';
 import { env, isProduction } from './config/env';
 import { prisma } from './lib/prisma';
-import { requireAuth } from './middleware/auth';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { apiLimiter, requestContext, requireJsonForMutations } from './middleware/security';
-import { authRouter } from './modules/auth/auth.routes';
+import { requireSession } from './middleware/session';
 import { chatRouter } from './modules/chat/chat.routes';
+import { imageRouter } from './modules/images/image.routes';
 import { plannerRouter } from './modules/planner/planner.routes';
 import { recipeRouter } from './modules/recipes/recipe.routes';
+import { sessionRouter } from './modules/session/session.routes';
 
 /**
  * Crea l'app Express con tutte le API. Separata da index.ts (che aggiunge
@@ -56,6 +57,8 @@ export function createApp() {
 
   const api = Router();
   api.use(apiLimiter);
+  // Le foto viaggiano come corpo binario (image/*): montate prima della guardia JSON.
+  api.use('/images', imageRouter);
   api.use(requireJsonForMutations);
 
   api.get('/health', async (_req, res) => {
@@ -68,10 +71,10 @@ export function createApp() {
     res.status(database === 'ok' ? 200 : 503).json({ ok: database === 'ok', database, assistant: 'local' });
   });
 
-  api.use('/auth', authRouter);
-  api.use('/recipes', requireAuth, recipeRouter);
-  api.use('/planner', requireAuth, plannerRouter);
-  api.use('/chat', requireAuth, chatRouter);
+  api.use('/session', sessionRouter);
+  api.use('/recipes', requireSession, recipeRouter);
+  api.use('/planner', requireSession, plannerRouter);
+  api.use('/chat', requireSession, chatRouter);
 
   api.use(notFoundHandler);
   api.use(errorHandler);

@@ -10,7 +10,7 @@
  *   const { items } = await api.recipes.list({ q: 'pasta' });
  */
 import type { z } from 'zod';
-import type { UserDto } from '../../server/modules/auth/auth.service';
+import type { UserDto } from '../../server/modules/session/session.service';
 import type { ChatAction } from '../../server/modules/chat/chat.actions';
 import type { ChatMessageDto } from '../../server/modules/chat/chat.service';
 import type {
@@ -53,7 +53,7 @@ export class ApiError extends Error {
   }
 }
 
-/** Chiamato a ogni 401: usalo per mostrare la schermata di login. */
+/** Chiamato a ogni 401 (sessione ospite scaduta o assente): l'app ne avvia una nuova. */
 let onUnauthorized: (() => void) | null = null;
 export const setUnauthorizedHandler = (fn: () => void) => {
   onUnauthorized = fn;
@@ -63,12 +63,14 @@ const BASE = (import.meta.env.VITE_API_URL as string | undefined) ?? '/api';
 
 async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response;
+  const isBinary = body instanceof Blob;
   try {
     res = await fetch(`${BASE}${path}`, {
       method,
       credentials: 'include', // invia il cookie httpOnly di sessione
-      headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      headers:
+        body === undefined ? undefined : { 'Content-Type': isBinary ? body.type : 'application/json' },
+      body: body === undefined ? undefined : isBinary ? body : JSON.stringify(body),
     });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', 'Connessione al server non riuscita. Controlla la rete.');
@@ -104,14 +106,17 @@ const qs = (params: Record<string, string | number | boolean | undefined>) => {
 type Week = 'current' | string;
 
 export const api = {
-  auth: {
-    register: (input: { email: string; password: string; displayName?: string; withSampleData?: boolean }) =>
-      request<{ user: UserDto }>('POST', '/auth/register', input),
-    login: (email: string, password: string) => request<{ user: UserDto }>('POST', '/auth/login', { email, password }),
-    logout: () => request<void>('POST', '/auth/logout'),
-    me: () => request<{ user: UserDto }>('GET', '/auth/me'),
+  /** Accesso libero: riprende il ricettario di questo browser o ne crea uno nuovo. */
+  session: {
+    start: () => request<{ user: UserDto; created: boolean }>('POST', '/session'),
+    me: () => request<{ user: UserDto }>('GET', '/session/me'),
     updateProfile: (patch: { displayName?: string | null; dailyCalorieTarget?: number | null }) =>
-      request<{ user: UserDto }>('PATCH', '/auth/me', patch),
+      request<{ user: UserDto }>('PATCH', '/session/me', patch),
+  },
+
+  images: {
+    /** Carica una foto (JPEG/PNG/WebP, max 5 MB) e restituisce l'URL da salvare in `imageUrl`. */
+    upload: (file: Blob) => request<{ id: string; url: string }>('POST', '/images', file),
   },
 
   recipes: {

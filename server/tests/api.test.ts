@@ -14,7 +14,7 @@ let baseUrl: string;
 /** Client HTTP minimale con cookie di sessione (come un browser). */
 function client() {
   let cookie = '';
-  return async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
+  const call = async (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const res = await fetch(`${baseUrl}/api${path}`, {
       method,
       headers: {
@@ -29,9 +29,9 @@ function client() {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null, headers: res.headers };
   };
+  return Object.assign(call, { cookie: () => cookie });
 }
 
-const PASSWORD = 'password123';
 const week = toIsoDate(mondayOf(new Date()));
 
 const recipeInput = {
@@ -60,41 +60,127 @@ after(async () => {
   await prisma.$disconnect();
 });
 
-describe('auth', () => {
-  test('registrazione, sessione cookie, login errato', async () => {
+/** Browser "nuovo": avvia una sessione ospite con ricettario vuoto e ne restituisce l'id utente. */
+async function guest(withSampleData = false) {
+  const api = client();
+  const res = await api('POST', '/session', { withSampleData });
+  return { api, userId: res.body.user.id as string };
+}
+
+describe('sessione ospite (accesso libero)', () => {
+  test('crea un ricettario con le ricette di esempio e lo riprende con lo stesso cookie', async () => {
     const api = client();
-    const reg = await api('POST', '/auth/register', { email: 'Anna@Example.com', password: PASSWORD, withSampleData: false });
-    assert.equal(reg.status, 201);
-    assert.equal(reg.body.user.email, 'anna@example.com');
-    assert.match(reg.headers.get('set-cookie') ?? '', /mensa_session=.*HttpOnly/i);
+    const first = await api('POST', '/session');
+    assert.equal(first.status, 201);
+    assert.equal(first.body.created, true);
+    assert.match(first.headers.get('set-cookie') ?? '', /mensa_session=.*HttpOnly/i);
+    assert.ok((await api('GET', '/recipes')).body.total > 0);
 
-    assert.equal((await api('GET', '/auth/me')).status, 200);
-    assert.equal((await api('POST', '/auth/register', { email: 'anna@example.com', password: PASSWORD })).status, 409);
+    const again = await api('POST', '/session');
+    assert.equal(again.status, 200);
+    assert.equal(again.body.user.id, first.body.user.id);
+    assert.equal((await api('GET', '/session/me')).body.user.id, first.body.user.id);
+  });
 
-    const bad = await client()('POST', '/auth/login', { email: 'anna@example.com', password: 'sbagliata1' });
-    assert.equal(bad.status, 401);
-    assert.equal(bad.body.error.code, 'INVALID_CREDENTIALS');
+  test('cookie di un utente non più esistente → nuovo ricettario', async () => {
+    const { api, userId } = await guest();
+    await prisma.user.delete({ where: { id: userId } });
+    const res = await api('POST', '/session', { withSampleData: false });
+    assert.equal(res.status, 201);
+    assert.notEqual(res.body.user.id, userId);
   });
 
   test('senza sessione → 401; body non JSON → 415; input invalido → 400 con dettagli', async () => {
     const anon = client();
     assert.equal((await anon('GET', '/recipes')).status, 401);
-    assert.equal((await anon('POST', '/auth/login', 'email=x', { 'Content-Type': 'application/x-www-form-urlencoded' })).status, 415);
-    const weak = await anon('POST', '/auth/register', { email: 'x@y.it', password: 'corta' });
-    assert.equal(weak.status, 400);
-    assert.equal(weak.body.error.code, 'VALIDATION_ERROR');
-    assert.ok(weak.body.error.details.some((d: { path: string }) => d.path === 'password'));
+    assert.equal((await anon('POST', '/session', 'x=1', { 'Content-Type': 'application/x-www-form-urlencoded' })).status, 415);
+    const { api } = await guest();
+    const bad = await api('POST', '/recipes', { ...recipeInput, baseServings: 0 });
+    assert.equal(bad.status, 400);
+    assert.equal(bad.body.error.code, 'VALIDATION_ERROR');
+    assert.ok(bad.body.error.details.some((d: { path: string }) => d.path === 'baseServings'));
+  });
+});
+
+describe('ingredienti q.b. e pizzico', () => {
+  test('q.b. senza quantità, alias normalizzati, kcal non penalizzate', async () => {
+    const { api } = await guest();
+    const res = await api('POST', '/recipes', {
+      ...recipeInput,
+      title: 'Riso condito',
+      ingredients: [
+        { name: 'Riso basmati', quantity: 160, unit: 'g' },
+        { name: 'Sale', quantity: 2, unit: 'pizzichi' },
+        { name: 'Pepe nero', unit: 'quanto basta' },
+        { name: 'Erbe aromatiche miste', quantity: 5, unit: 'QB' }, // quantità ignorata con q.b.
+      ],
+    });
+    assert.equal(res.status, 201);
+    const units = res.body.ingredients.map((i: any) => [i.unit, i.quantity]);
+    assert.deepEqual(units, [['g', 160], ['pizzico', 2], ['q.b.', null], ['q.b.', null]]);
+    // Gli ingredienti q.b. non rendono "stimata" la ricetta.
+    assert.equal(res.body.calories.source, 'calculated');
+    assert.equal(res.body.calories.coverage, 1);
+    assert.deepEqual(res.body.calories.missingIngredients, []);
+
+    const scaled = await api('GET', `/recipes/${res.body.id}/scale?servings=4`);
+    assert.equal(scaled.body.ingredients[2].quantity, null);
+    assert.equal(scaled.body.ingredients[1].quantity, 4);
+
+    await api('PUT', `/planner/weeks/${week}/slots`, { day: 'Lunedì', mealType: 'Cena', recipeId: res.body.id, servings: 2 });
+    const list = await api('GET', `/planner/weeks/${week}/shopping-list`);
+    const pepe = list.body.aisles.flatMap((a: any) => a.items).find((i: any) => i.name === 'Pepe nero');
+    assert.deepEqual([pepe.quantity, pepe.unit], [null, 'q.b.']);
+  });
+
+  test('quantità obbligatoria con le unità diverse da q.b.', async () => {
+    const { api } = await guest();
+    const res = await api('POST', '/recipes', { ...recipeInput, ingredients: [{ name: 'Riso', unit: 'g' }] });
+    assert.equal(res.status, 400);
+    assert.ok(res.body.error.details.some((d: { path: string }) => d.path === 'ingredients.0.quantity'));
+  });
+});
+
+describe('foto delle ricette', () => {
+  // JPEG minimale: bastano i magic byte, il server non decodifica l'immagine.
+  const jpeg = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
+
+  const upload = (cookieClient: ReturnType<typeof client>, data: Buffer, type = 'image/jpeg') =>
+    fetch(`${baseUrl}/api/images`, { method: 'POST', headers: { 'Content-Type': type, Cookie: cookieClient.cookie() }, body: new Uint8Array(data) });
+
+  test('upload, lettura pubblica, rifiuto di file non immagine, pulizia alla rimozione', async () => {
+    const { api } = await guest();
+    const res = await upload(api, jpeg);
+    assert.equal(res.status, 201);
+    const { url, id } = await res.json();
+    assert.equal(url, `/api/images/${id}`);
+
+    const img = await fetch(`${baseUrl}${url}`);
+    assert.equal(img.status, 200);
+    assert.equal(img.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await img.arrayBuffer()), jpeg);
+
+    // Content-Type dichiarato "image/png" ma contenuto non immagine → 415.
+    assert.equal((await upload(api, Buffer.from('<svg onload=alert(1)>'), 'image/png')).status, 415);
+    assert.equal((await fetch(`${baseUrl}/api/images`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: new Uint8Array(jpeg) })).status, 401);
+
+    const recipe = await api('POST', '/recipes', { ...recipeInput, imageUrl: url });
+    assert.equal(recipe.body.imageUrl, url);
+    await api('PATCH', `/recipes/${recipe.body.id}`, { imageUrl: null });
+    assert.equal(await prisma.recipeImage.count({ where: { id } }), 0);
   });
 });
 
 describe('ricette, kcal e isolamento', () => {
   const alice = client();
   const bob = client();
+  let aliceId = '';
+  let bobId = '';
   let recipeId = '';
 
   before(async () => {
-    await alice('POST', '/auth/register', { email: 'alice@test.it', password: PASSWORD, withSampleData: false });
-    await bob('POST', '/auth/register', { email: 'bob@test.it', password: PASSWORD, withSampleData: false });
+    aliceId = (await alice('POST', '/session', { withSampleData: false })).body.user.id;
+    bobId = (await bob('POST', '/session', { withSampleData: false })).body.user.id;
   });
 
   test('creazione con calcolo kcal automatico', async () => {
@@ -169,11 +255,10 @@ describe('ricette, kcal e isolamento', () => {
   });
 
   test('anche il DB rifiuta uno slot con ricetta di un altro utente (FK composita)', async () => {
-    const bobUser = await prisma.user.findUniqueOrThrow({ where: { email: 'bob@test.it' } });
-    const plan = await prisma.mealPlan.create({ data: { userId: bobUser.id, weekStart: mondayOf(new Date()) } });
+    const plan = await prisma.mealPlan.create({ data: { userId: bobId, weekStart: mondayOf(new Date()) } });
     await assert.rejects(
       prisma.mealPlanSlot.create({
-        data: { userId: bobUser.id, mealPlanId: plan.id, dayIndex: 0, mealType: 'Cena', recipeId, servings: 1 },
+        data: { userId: bobId, mealPlanId: plan.id, dayIndex: 0, mealType: 'Cena', recipeId, servings: 1 },
       }),
     );
     await prisma.mealPlan.delete({ where: { id: plan.id } });
@@ -183,7 +268,7 @@ describe('ricette, kcal e isolamento', () => {
     let slotId = '';
 
     test('assegna slot e aggrega kcal per giorno e settimana', async () => {
-      await alice('PATCH', '/auth/me', { dailyCalorieTarget: 2000 });
+      await alice('PATCH', '/session/me', { dailyCalorieTarget: 2000 });
       const res = await alice('PUT', `/planner/weeks/${week}/slots`, {
         day: 'Lunedì',
         mealType: 'Pranzo',
@@ -307,8 +392,7 @@ describe('ricette, kcal e isolamento', () => {
     });
 
     test('buildActions scarta ID inventati e ingredienti inesistenti; applica con lock anti doppio-click', async () => {
-      const aliceUser = await prisma.user.findUniqueOrThrow({ where: { email: 'alice@test.it' } });
-      const recipes = await prisma.recipe.findMany({ where: { userId: aliceUser.id }, include: recipeInclude });
+      const recipes = await prisma.recipe.findMany({ where: { userId: aliceId }, include: recipeInclude });
       const pollo = recipes.find((r) => r.title.startsWith('Pollo'))!;
 
       const ai = ProposalSchema.parse({
@@ -343,7 +427,7 @@ describe('ricette, kcal e isolamento', () => {
       assert.ok(adj.type === 'suggest_ingredient_or_recipe_adjustment' && adj.calories.perServingAfter! < adj.calories.perServingBefore!);
 
       const msg = await prisma.chatMessage.create({
-        data: { userId: aliceUser.id, sessionId, role: 'assistant', content: ai.reply, actions },
+        data: { userId: aliceId, sessionId, role: 'assistant', content: ai.reply, actions },
       });
 
       const applied = await alice('POST', `/chat/messages/${msg.id}/actions/${plan.id}/apply`);

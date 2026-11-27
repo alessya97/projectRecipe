@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { DAYS, MEAL_TYPES } from '../../lib/week';
+import { formatIngredientAmount } from '../../../src/utils/units';
 import { normalizeText, summarizeRecipeCalories } from '../nutrition/calories';
 import { CreateRecipeInput, IngredientInput, INGREDIENT_AISLES } from '../recipes/recipe.schemas';
 import { computeIngredientRows, type RecipeWithRelations } from '../recipes/recipe.service';
@@ -83,7 +84,8 @@ const ActionBase = z.object({
   appliedAt: z.string().nullable(),
 });
 
-const ProposedIngredient = IngredientInput.extend({ calories: z.number().nullable().optional() });
+// Stessa validazione e normalizzazione (q.b., pizzico) degli ingredienti del form.
+const ProposedIngredient = IngredientInput;
 
 const CaloriesPreview = z.object({
   perServingBefore: z.number().nullable(),
@@ -303,12 +305,12 @@ export function buildActions(ai: Proposal, ctx: BuildContext): { actions: ChatAc
       }
       if (c.op === 'add') {
         ingredients.push(parsed.data);
-        applied.push(`Aggiungi ${parsed.data.quantity} ${parsed.data.unit} ${parsed.data.name}`);
+        applied.push(`Aggiungi ${formatIngredientAmount(parsed.data.quantity, parsed.data.unit)} ${parsed.data.name}`);
       } else if (idx < 0) {
         warnings.push(`"${recipe.title}": ingrediente "${c.ingredientName}" non trovato, sostituzione ignorata.`);
       } else {
         applied.push(
-          `Sostituisci ${ingredients[idx].name} con ${parsed.data.quantity} ${parsed.data.unit} ${parsed.data.name}`,
+          `Sostituisci ${ingredients[idx].name} con ${formatIngredientAmount(parsed.data.quantity, parsed.data.unit)} ${parsed.data.name}`,
         );
         ingredients[idx] = parsed.data;
       }

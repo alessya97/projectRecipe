@@ -21,7 +21,8 @@ export type CaloriesSource = 'calculated' | 'estimated' | 'manual' | 'unknown';
 export interface Ingredient {
   id: string;
   name: string;
-  quantity: number;
+  /** null = "q.b." (quanto basta): quantità non indicata. */
+  quantity: number | null;
   unit: string;
   aisle: IngredientAisle;
   /** kcal per la quantità indicata (porzioni base), calcolate dal server. */

@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { caloriesLabel, formatKcal } from '../api/adapters';
 import type { DayOfWeek, MealSlot, Recipe } from '../types';
-import { DAYS_OF_WEEK, MEAL_SLOTS, formatScaledQuantity } from '../utils/mealPrep';
+import { DAYS_OF_WEEK, MEAL_SLOTS, formatScaledAmount } from '../utils/mealPrep';
 import { RecipeImage } from './CategoryIcon';
 
 interface RecipeDetailContentProps {
@@ -300,7 +300,7 @@ export function RecipeDetailContent({
                   )}
                 </span>
                 <span className="font-mono tabular-nums text-neutral-600 whitespace-nowrap shrink-0">
-                  {formatScaledQuantity(ing.quantity, recipe.servings, servings)} {ing.unit}
+                  {formatScaledAmount(ing.quantity, ing.unit, recipe.servings, servings)}
                 </span>
               </li>
             ))}

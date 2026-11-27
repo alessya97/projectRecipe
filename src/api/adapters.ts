@@ -80,7 +80,8 @@ export function toPlan(week: WeekDto | null): PlannedMeal[] {
 export interface GroceryItem {
   key: string;
   name: string;
-  quantity: number;
+  /** null = "q.b.". */
+  quantity: number | null;
   unit: string;
   aisle: string;
   checked: boolean;

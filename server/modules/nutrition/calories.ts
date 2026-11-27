@@ -1,3 +1,4 @@
+import { isNegligibleUnit, isQuantoBasta } from '../../../src/utils/units';
 import { FOODS, type FoodEntry } from './foods';
 
 export type CaloriesSource = 'calculated' | 'estimated' | 'manual' | 'unknown';
@@ -50,7 +51,6 @@ const VOLUME: Record<string, number> = {
   tazza: 240, tazze: 240, bicchiere: 200, bicchieri: 200, tazzina: 40,
 };
 const COUNT = new Set(['pz', 'pezzo', 'pezzi', 'n', 'unita', 'nr', 'num', '']);
-const UNSPECIFIED = new Set(['qb', 'q b', 'quanto basta']);
 const GENERIC_UNITS: Record<string, number> = { pizzico: 0.5, pizzichi: 0.5 };
 
 export const normalizeUnit = (unit: string) => normalizeText(unit).replace(/\s+/g, ' ');
@@ -96,10 +96,10 @@ function gramsFor(food: FoodEntry, quantity: number, unit: string): number | nul
 /** Calcolo deterministico dalle tabelle interne. Mai inventa un valore. */
 export function calculateIngredientCalories(
   name: string,
-  quantity: number,
+  quantity: number | null,
   unit: string,
 ): IngredientCalorieResult {
-  if (UNSPECIFIED.has(normalizeUnit(unit))) {
+  if (quantity === null || isQuantoBasta(unit)) {
     return { calories: null, source: 'unknown', reason: 'Quantità "q.b." non quantificabile.' };
   }
   const food = findFood(name);
@@ -130,6 +130,8 @@ export function calculateIngredientCalories(
 export interface IngredientCaloriesInput {
   calories: number | null;
   caloriesSource: CaloriesSource;
+  /** Se presente, "q.b." e "pizzico" senza kcal note non abbassano la copertura. */
+  unit?: string;
 }
 
 export interface RecipeCaloriesSummary {
@@ -147,14 +149,19 @@ export interface RecipeCaloriesSummary {
  * - qualche stima AI o qualche ingrediente ignoto → `estimated`
  *   (con `caloriesCoverage` < 1 il totale è un minimo, non il valore reale);
  * - nessun dato → `unknown`, valori null.
+ *
+ * Gli ingredienti "q.b." o "a pizzico" senza kcal note sono esclusi dal
+ * conteggio della copertura: sale, pepe, spezie "quanto basta" non rendono
+ * "stimata" una ricetta per il resto calcolata.
  */
 export function summarizeRecipeCalories(
   ingredients: IngredientCaloriesInput[],
   baseServings: number,
   manualCaloriesPerServing: number | null,
 ): RecipeCaloriesSummary {
-  const known = ingredients.filter((i) => i.calories !== null);
-  const coverage = ingredients.length === 0 ? 0 : round1((known.length / ingredients.length) * 100) / 100;
+  const relevant = ingredients.filter((i) => i.calories !== null || !i.unit || !isNegligibleUnit(i.unit));
+  const known = relevant.filter((i) => i.calories !== null);
+  const coverage = relevant.length === 0 ? 0 : round1((known.length / relevant.length) * 100) / 100;
 
   if (manualCaloriesPerServing !== null) {
     return {
@@ -170,7 +177,7 @@ export function summarizeRecipeCalories(
 
   const total = known.reduce((sum, i) => sum + (i.calories ?? 0), 0);
   const anyEstimated = known.some((i) => i.caloriesSource === 'estimated');
-  const complete = known.length === ingredients.length;
+  const complete = known.length === relevant.length;
 
   return {
     totalCalories: round1(total),

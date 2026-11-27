@@ -1,4 +1,5 @@
 import type { DayOfWeek, IngredientAisle, MealSlot, RecipeCategory } from '../types';
+import { formatIngredientAmount } from './units';
 
 export const DAYS_OF_WEEK: DayOfWeek[] = [
   'Lunedì',
@@ -64,17 +65,14 @@ export const QUICK_TAG_SUGGESTIONS = [
   'Senza Cottura',
 ];
 
-export function formatScaledQuantity(baseQty: number, baseServings: number, targetServings: number): string {
+/** Quantità + unità scalate sulle porzioni: "300 g", "2 pizzichi", "q.b.". */
+export function formatScaledAmount(
+  baseQty: number | null,
+  unit: string,
+  baseServings: number,
+  targetServings: number,
+): string {
   const safeBase = baseServings > 0 ? baseServings : 1;
-  const scaled = (baseQty * targetServings) / safeBase;
-  if (Number.isInteger(scaled)) {
-    return String(scaled);
-  }
-  const rounded = Math.round(scaled * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
-}
-
-export function formatAmount(qty: number): string {
-  const rounded = Math.round(qty * 10) / 10;
-  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
+  const scaled = baseQty === null ? null : (baseQty * targetServings) / safeBase;
+  return formatIngredientAmount(scaled, unit);
 }

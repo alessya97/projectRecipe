@@ -340,7 +340,7 @@ export function AiChefView({
 
         <button
           type="button"
-          aria-label="Nuova ricetta"
+          aria-label="New Recipe"
           onClick={onOpenNewRecipe}
           className="pointer-events-auto min-h-[48px] min-w-[48px] rounded-full bg-white/95 backdrop-blur-md border border-neutral-200/80 shadow-[0_6px_20px_rgba(15,23,42,0.08)] flex items-center justify-center text-neutral-800 active:scale-95 transition-transform"
         >

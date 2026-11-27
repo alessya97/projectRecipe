@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { currentUserId } from '../../middleware/auth';
+import { currentUserId } from '../../middleware/session';
 import { chatLimiter } from '../../middleware/security';
 import * as chat from './chat.service';
 
