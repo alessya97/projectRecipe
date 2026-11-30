@@ -1,6 +1,5 @@
 /**
  * Conversione tra i contratti dell'API e i tipi usati dai componenti UI.
- * Tenere qui la mappatura evita di riscrivere i componenti esistenti.
  */
 import type {
   DayOfWeek,

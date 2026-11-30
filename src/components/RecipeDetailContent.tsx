@@ -252,7 +252,7 @@ export function RecipeDetailContent({
       {/* Divider */}
       <div className="border-t border-neutral-200/80" />
 
-      {/* Ingredients + Steps 2-column grid */}
+      {/* Ingredients*/}
       <div className="grid grid-cols-1 md:grid-cols-[280px_1fr] gap-6">
         {/* Ingredients with Portion Scaler */}
         <div className="space-y-3">

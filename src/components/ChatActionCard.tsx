@@ -11,11 +11,7 @@ interface ChatActionCardProps {
   onGoToPlanner: () => void;
 }
 
-/**
- * Anteprima di un'azione proposta dall'assistente. Nulla viene modificato
- * finché l'utente non preme "Applica": il server riconvalida e applica in
- * una transazione.
- */
+
 export function ChatActionCard({ action, onApply, onDismiss, onOpenRecipe, onGoToPlanner }: ChatActionCardProps) {
   const [busy, setBusy] = useState<'apply' | 'dismiss' | null>(null);
 

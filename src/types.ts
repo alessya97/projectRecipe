@@ -25,7 +25,6 @@ export interface Ingredient {
   quantity: number | null;
   unit: string;
   aisle: IngredientAisle;
-  /** kcal per la quantità indicata (porzioni base), calcolate dal server. */
   calories?: number | null;
   caloriesSource?: CaloriesSource;
 }
@@ -35,7 +34,6 @@ export interface RecipeCalories {
   perServing: number | null;
   total: number | null;
   source: CaloriesSource;
-  /** 1 = tutti gli ingredienti hanno kcal note; < 1 ⇒ valore per difetto. */
   coverage: number;
   isManualOverride: boolean;
   missingIngredients: string[];
@@ -53,7 +51,6 @@ export interface Recipe {
   ingredients: Ingredient[];
   steps: string[];
   calories?: RecipeCalories;
-  /** Override manuale delle kcal per porzione (null = calcolo automatico). */
   manualCaloriesPerServing?: number | null;
   createdAt: string;
   updatedAt: string;

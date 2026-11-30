@@ -111,7 +111,7 @@ Tutte le route sono sotto `/api`. Corpo e risposte sono in JSON. Le route segnat
 | Status | code |
 |---|---|
 | 400 | `VALIDATION_ERROR`, `INVALID_JSON`, `BAD_REQUEST` |
-| 401 | `UNAUTHORIZED`, `INVALID_CREDENTIALS` |
+| 401 | `UNAUTHORIZED` |
 | 404 | `NOT_FOUND` (anche per risorse di altri utenti), `ROUTE_NOT_FOUND` |
 | 409 | `CONFLICT`, `STALE_SUGGESTION` |
 | 415 | `UNSUPPORTED_MEDIA_TYPE` |

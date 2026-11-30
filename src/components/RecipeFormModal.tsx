@@ -32,7 +32,7 @@ const emptyIngredient = (): Ingredient => ({
 /** Quantità proposta quando si passa da "q.b." a un'unità che richiede un numero. */
 const defaultQuantityFor = (unit: string) => (unit === 'g' || unit === 'ml' ? 100 : 1);
 
-/** Unità del form: quelle standard, più quella già salvata se non è in elenco (es. "gambo"). */
+/** Unità del form: quelle standard, più quella già salvata se non è in elenco  */
 const unitOptions = (current: string) =>
   (INGREDIENT_UNITS as readonly string[]).includes(current) ? INGREDIENT_UNITS : [...INGREDIENT_UNITS, current];
 
@@ -86,7 +86,7 @@ export function RecipeFormModal({
       setCategory('Primi');
       setPrepTimeMinutes(25);
       setServings(2);
-      setImageUrl(''); // nessuna copertina finché l'utente non carica la sua foto
+      setImageUrl(''); 
       setMealPrepNotes('');
       setTags(['Meal Prep']);
       setIngredients([emptyIngredient()]);

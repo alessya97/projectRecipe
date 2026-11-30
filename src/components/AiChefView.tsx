@@ -86,7 +86,7 @@ export function AiChefView({
     try {
       await onSend(cleanText);
     } catch (err: unknown) {
-      setInput(cleanText); // il testo non va perso se l'invio fallisce
+      setInput(cleanText); 
       setError(err instanceof ApiError ? err.message : 'Impossibile raggiungere il server.');
     } finally {
       setIsLoading(false);
