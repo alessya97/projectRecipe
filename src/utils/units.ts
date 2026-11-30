@@ -1,17 +1,7 @@
-/**
- * Unità di misura degli ingredienti — modulo puro condiviso da frontend e
- * backend (come src/data/initialRecipes.ts), così form, API e lista della
- * spesa usano le stesse regole.
- *
- * Due unità "senza grammatura":
- *  - `q.b.`    (quanto basta): nessuna quantità, `quantity` è sempre null;
- *  - `pizzico`: si conta (1 pizzico, 2 pizzichi) ma il peso è trascurabile.
- */
 
 export const QB_UNIT = 'q.b.';
 export const PINCH_UNIT = 'pizzico';
 
-/** Unità proposte nel form, nell'ordine mostrato. */
 export const INGREDIENT_UNITS = [
   'g',
   'kg',
@@ -38,7 +28,7 @@ const simplify = (s: string) =>
     .replace(/[^a-z0-9]+/g, ' ')
     .trim();
 
-/** Varianti scritte a mano → unità canonica. Le altre unità restano come sono. */
+/** Varianti scritte a mano */
 const ALIASES: Record<string, string> = {
   qb: QB_UNIT,
   'q b': QB_UNIT,
@@ -62,7 +52,6 @@ export function normalizeIngredientUnit(unit: string | null | undefined): string
 
 export const isQuantoBasta = (unit: string) => normalizeIngredientUnit(unit) === QB_UNIT;
 export const isPinch = (unit: string) => normalizeIngredientUnit(unit) === PINCH_UNIT;
-/** Unità il cui apporto calorico è trascurabile o non quantificabile. */
 export const isNegligibleUnit = (unit: string) => isQuantoBasta(unit) || isPinch(unit);
 
 const PLURALS: Record<string, string> = {
@@ -77,13 +66,11 @@ const PLURALS: Record<string, string> = {
   pizzico: 'pizzichi',
 };
 
-/** 1 → "1"; 0.5 → "0,5"; 1.25 → "1,3". */
 export function formatQuantity(quantity: number): string {
   const rounded = Math.round(quantity * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1).replace('.', ',');
 }
 
-/** Etichetta leggibile: "200 g", "2 pizzichi", "1 cucchiaio", "q.b.". */
 export function formatIngredientAmount(quantity: number | null, unit: string): string {
   const u = normalizeIngredientUnit(unit);
   if (u === QB_UNIT || quantity === null) return QB_UNIT;

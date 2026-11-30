@@ -204,7 +204,7 @@ export function MealPlannerView({
               })}
             </div>
 
-            {/* Secondary Layout Controls (Giorno focus vs Griglia 7 giorni + AI action) */}
+            {/* Secondary Layout Controls*/}
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="hidden lg:flex items-center gap-1 p-1 bg-white/80 border border-neutral-200/70 rounded-full">
                 <button
@@ -253,7 +253,7 @@ export function MealPlannerView({
             </div>
 
             {plannerLayout === 'day' ? (
-              /* ==================== DAY SCHEDULE ROWS — Mobile-readable & faithful to screenshot ==================== */
+              /* ==================== DAY SCHEDULE ROWS ==================== */
               <div className="space-y-3.5">
                 {selectedDayCalories && selectedDayCalories.mealsPlanned > 0 && (
                   <DayCaloriesSummary
@@ -367,7 +367,7 @@ export function MealPlannerView({
                         </button>
                       </div>
 
-                      {/* Clean Action & Servings Bar — never squeezes the recipe title on mobile */}
+                      {/* Clean Action & Servings Bar  */}
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-neutral-100 sm:pl-[68px]">
                         <div className="inline-flex items-center gap-1.5 bg-[#F4F4F2] rounded-full px-2 py-0.5">
                           <button

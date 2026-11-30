@@ -127,7 +127,7 @@ export function TopNav({
         </header>
       )}
 
-      {/* Desktop Top Workspace Bar — combines Screen 1 fluid pill switcher + Screen 2 SaaS header */}
+      {/* Desktop Top Workspace Bar  */}
       <header className="hidden lg:flex items-center justify-between gap-6 px-7 py-4 bg-white border-b border-neutral-200/80 shrink-0">
         <div className="min-w-0">
           <h1 className="text-xl font-bold tracking-tight text-neutral-900 truncate">

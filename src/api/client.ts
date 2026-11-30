@@ -1,14 +1,4 @@
-/**
- * Client tipizzato delle API Mensa per il frontend.
- *
- * I tipi sono importati (solo come tipi, nessun codice server nel bundle)
- * direttamente dal backend: se un contratto cambia, `npm run lint` segnala
- * subito i punti del frontend da aggiornare.
- *
- * Uso:
- *   import { api, ApiError } from './api/client';
- *   const { items } = await api.recipes.list({ q: 'pasta' });
- */
+
 import type { z } from 'zod';
 import type { UserDto } from '../../server/modules/session/session.service';
 import type { ChatAction } from '../../server/modules/chat/chat.actions';

@@ -72,8 +72,7 @@ export default function App() {
     setSelectedRecipeId(null);
   }, []);
 
-  // Più 401 in parallelo (es. le richieste di loadAll) devono avviare UNA sola
-  // sessione, altrimenti il server creerebbe più ricettari ospite.
+
   const sessionStarting = useRef(false);
   const startSession = useCallback(() => {
     if (sessionStarting.current) return;
@@ -89,7 +88,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    // Un 401 significa cookie scaduto o cancellato: si riparte con una nuova sessione.
+    
     setUnauthorizedHandler(() => {
       resetData();
       startSession();
@@ -148,7 +147,7 @@ export default function App() {
       prev.some((r) => r.id === recipe.id) ? prev.map((r) => (r.id === recipe.id ? recipe : r)) : [recipe, ...prev],
     );
 
-  /** Lancia ApiError: il form la mostra all'utente e resta aperto. */
+
   const handleSaveRecipe = async (data: Omit<Recipe, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
     const input = toRecipeInput(data);
     const saved = toRecipe(existingId ? await api.recipes.update(existingId, input) : await api.recipes.create(input));
@@ -216,7 +215,7 @@ export default function App() {
     }
   };
 
-  /** Spunta ottimistica: aggiorna subito la UI, ripristina se il server fallisce. */
+
   const handleToggleGroceryItem = async (key: string, checked: boolean) => {
     const apply = (value: boolean) =>
       setShoppingList((prev) =>
@@ -241,7 +240,6 @@ export default function App() {
   };
 
   // --- Chat ------------------------------------------------------------------
-  /** Lancia l'errore: la vista chat lo mostra sotto la conversazione. */
   const handleSendChat = async (content: string) => {
     let sessionId = chatSessionId;
     if (!sessionId) {
